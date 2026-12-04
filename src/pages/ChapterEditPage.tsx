@@ -1,15 +1,15 @@
-import { createSignal, createEffect, Show, onMount, onCleanup } from "solid-js";
+import { createSignal, createEffect, Show, onSettled } from "solid-js";
 import { getSyosetu, getChapter, saveChapter, saveSyosetu, deleteChapter } from "../storage";
 import type { Syosetu, Chapter } from "../storage";
 import { navigate } from "../App";
 import { subscribeSync } from "../sync";
 import { getSettings } from "../settings";
-import Trash from "lucide-solid/icons/trash";
-import RotateCcw from "lucide-solid/icons/rotate-ccw";
-import RotateCw from "lucide-solid/icons/rotate-cw";
-import TextCursorInput from "lucide-solid/icons/text-cursor-input";
-import Save from "lucide-solid/icons/save";
-import Settings from "lucide-solid/icons/settings";
+import Trash from "@lucide/solid/icons/trash";
+import RotateCcw from "@lucide/solid/icons/rotate-ccw";
+import RotateCw from "@lucide/solid/icons/rotate-cw";
+import TextCursorInput from "@lucide/solid/icons/text-cursor-input";
+import Save from "@lucide/solid/icons/save";
+import Settings from "@lucide/solid/icons/settings";
 
 type Tab = "honbun" | "preview" | "plot";
 type HistoryState = { stack: string[]; index: number };
@@ -29,7 +29,6 @@ function createHistory(readValue: () => string) {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   };
-  onCleanup(cancel);
 
   const init = (value: string) => {
     cancel();
@@ -88,7 +87,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
 
   const restoreCaret = (textarea: HTMLTextAreaElement | undefined, position: number) => {
     if (!textarea) return;
-    queueMicrotask(() => {
+    onSettled(() => {
       textarea.focus();
       textarea.setSelectionRange(position, position);
     });
@@ -128,23 +127,24 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
     if (next !== null) applyPlot(next);
   };
 
-  createEffect(() => {
-    const title = props.syosetuTitle;
-    const page = props.page;
-    const w = getSyosetu(title);
-    const c = getChapter(title, page);
-    setWork(w);
-    setChapterData(c);
-    const honbunValue = c?.honbun ?? "";
-    const plotValue = w?.plot ?? "";
-    setHonbun(honbunValue);
-    setPlot(plotValue);
-    setHonbunDirty(false);
-    setPlotDirty(false);
-    setTab("honbun");
-    honbunHistory.init(honbunValue);
-    plotHistory.init(plotValue);
-  });
+  createEffect(
+    () => [props.syosetuTitle, props.page] as const,
+    ([title, page]) => {
+      const w = getSyosetu(title);
+      const c = getChapter(title, page);
+      setWork(w);
+      setChapterData(c);
+      const honbunValue = c?.honbun ?? "";
+      const plotValue = w?.plot ?? "";
+      setHonbun(honbunValue);
+      setPlot(plotValue);
+      setHonbunDirty(false);
+      setPlotDirty(false);
+      setTab("honbun");
+      honbunHistory.init(honbunValue);
+      plotHistory.init(plotValue);
+    },
+  );
 
   const persistHonbun = () => {
     const c = getChapter(props.syosetuTitle, props.page) ?? chapter();
@@ -184,8 +184,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
     setHonbun(next);
     setHonbunDirty(true);
     honbunHistory.schedule();
-    textarea.focus();
-    textarea.setSelectionRange(cursorOffset, cursorOffset);
+    restoreCaret(textarea, cursorOffset);
   };
 
   const handleDeleteChapter = () => {
@@ -221,35 +220,35 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     document.addEventListener("keydown", handleKeydown);
-    onCleanup(
-      subscribeSync((state) => {
-        if (state.status === "syncing") return;
-        const w = getSyosetu(props.syosetuTitle);
-        const c = getChapter(props.syosetuTitle, props.page);
-        // Background downloads must not reset a draft, its caret or undo history.
-        if ((!w || !c) && (honbunDirty() || plotDirty())) return;
-        setWork(w);
-        setChapterData(c);
-        if (c && !honbunDirty() && honbun() !== c.honbun) {
-          setHonbun(c.honbun);
-          honbunHistory.init(c.honbun);
-        }
-        if (w && !plotDirty() && plot() !== w.plot) {
-          setPlot(w.plot);
-          plotHistory.init(w.plot);
-        }
-      }),
-    );
-  });
-
-  onCleanup(() => {
-    document.removeEventListener("keydown", handleKeydown);
-    // Route changes can unmount the editor before a textarea blur is
-    // delivered. Persist the current signals before route synchronization.
-    if (honbunDirty()) persistHonbun();
-    if (plotDirty()) persistPlot();
+    const unsubscribe = subscribeSync((state) => {
+      if (state.status === "syncing") return;
+      const w = getSyosetu(props.syosetuTitle);
+      const c = getChapter(props.syosetuTitle, props.page);
+      // Background downloads must not reset a draft, its caret or undo history.
+      if ((!w || !c) && (honbunDirty() || plotDirty())) return;
+      setWork(w);
+      setChapterData(c);
+      if (c && !honbunDirty() && honbun() !== c.honbun) {
+        setHonbun(c.honbun);
+        honbunHistory.init(c.honbun);
+      }
+      if (w && !plotDirty() && plot() !== w.plot) {
+        setPlot(w.plot);
+        plotHistory.init(w.plot);
+      }
+    });
+    return () => {
+      unsubscribe();
+      honbunHistory.cancel();
+      plotHistory.cancel();
+      document.removeEventListener("keydown", handleKeydown);
+      // Route changes can unmount the editor before a textarea blur is
+      // delivered. Persist the current signals before route synchronization.
+      if (honbunDirty()) persistHonbun();
+      if (plotDirty()) persistPlot();
+    };
   });
 
   return (
@@ -304,7 +303,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
           <button
             role="tab"
             class={tab() === "honbun" ? "tab active" : "tab"}
-            aria-selected={tab() === "honbun"}
+            aria-selected={tab() === "honbun" ? "true" : "false"}
             onClick={() => setTab("honbun")}
           >
             本文
@@ -312,7 +311,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
           <button
             role="tab"
             class={tab() === "preview" ? "tab active" : "tab"}
-            aria-selected={tab() === "preview"}
+            aria-selected={tab() === "preview" ? "true" : "false"}
             onClick={() => setTab("preview")}
           >
             プレビュー
@@ -320,7 +319,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
           <button
             role="tab"
             class={tab() === "plot" ? "tab active" : "tab"}
-            aria-selected={tab() === "plot"}
+            aria-selected={tab() === "plot" ? "true" : "false"}
             onClick={() => setTab("plot")}
           >
             プロット

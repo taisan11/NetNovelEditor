@@ -1,4 +1,4 @@
-import { createSignal, For, Show, onMount, onCleanup } from "solid-js";
+import { createSignal, For, Show, onSettled } from "solid-js";
 import { listSyosetu, getSyosetu, saveSyosetu, deleteSyosetu } from "../storage";
 import type { Syosetu } from "../storage";
 import { navigate } from "../App";
@@ -11,12 +11,10 @@ export default function HomePage() {
 
   const refresh = () => setWorks(listSyosetu());
 
-  onMount(() => {
-    onCleanup(
-      subscribeSync((state) => {
-        if (state.status !== "syncing") refresh();
-      }),
-    );
+  onSettled(() => {
+    return subscribeSync((state) => {
+      if (state.status !== "syncing") refresh();
+    });
   });
 
   const handleCreate = (e: Event) => {

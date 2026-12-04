@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show, onCleanup, For } from "solid-js";
+import { createSignal, onSettled, Show, For } from "solid-js";
 import { exportBackup, importBackup } from "../storage";
 import { getSettings, setSettings, subscribeSettings, type Settings } from "../settings";
 import type { Theme } from "../settings";
@@ -41,8 +41,6 @@ export default function SettingsPage() {
     setSettings({ ...getSettings(), ...patch });
     setSyncState(getSyncState());
   };
-  const unsubscribeSettings = subscribeSettings(setLocalSettings);
-  onCleanup(unsubscribeSettings);
 
   const handleBackup = () => {
     try {
@@ -126,7 +124,6 @@ export default function SettingsPage() {
 
   const [syncState, setSyncState] = createSignal<SyncState>(getSyncState());
   const [syncMessage, setSyncMessage] = createSignal<Message | null>(null);
-  let unsubscribeSync: (() => void) | undefined;
 
   const handleSync = async () => {
     setSyncMessage(null);
@@ -156,7 +153,8 @@ export default function SettingsPage() {
     });
   };
 
-  onMount(() => {
+  onSettled(() => {
+    const unsubscribeSettings = subscribeSettings(setLocalSettings);
     const url = new URL(window.location.href);
     const error = url.searchParams.get("auth_error");
     const errors: Record<string, string> = {
@@ -177,11 +175,11 @@ export default function SettingsPage() {
       window.history.replaceState(null, "", url);
     }
     void refreshCloudUser();
-    unsubscribeSync = subscribeSync((s) => setSyncState(s));
-  });
-
-  onCleanup(() => {
-    unsubscribeSync?.();
+    const unsubscribeSync = subscribeSync(setSyncState);
+    return () => {
+      unsubscribeSettings();
+      unsubscribeSync();
+    };
   });
 
   const handleCloudLogin = () => {
@@ -354,7 +352,7 @@ export default function SettingsPage() {
       <h2>プラン</h2>
       <div class="plan-options">
         <For each={Object.keys(PLANS) as PlanId[]}>{(id) => (
-          <div class="plan-card" classList={{ active: !!cloudUser() && syncState().plan?.id === id }}>
+          <div class={["plan-card", { active: !!cloudUser() && syncState().plan?.id === id }]}>
             <h3>{PLANS[id].name}</h3>
             <p>クラウド保存: {PLANS[id].maxWorks.toLocaleString()}作品まで</p>
             <p>容量: {formatStorageBytes(PLANS[id].maxStorageBytes)}</p>
