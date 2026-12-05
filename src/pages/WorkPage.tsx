@@ -1,4 +1,4 @@
-import { createSignal, createEffect, For, Show, onMount, onCleanup } from "solid-js";
+import { createSignal, createEffect, For, Show, onSettled } from "solid-js";
 import {
   getSyosetu,
   saveSyosetu,
@@ -10,7 +10,7 @@ import {
 import type { Syosetu, Chapter } from "../storage";
 import { navigate } from "../App";
 import { autoSyncOnNavigate, subscribeSync } from "../sync";
-import Trash from "lucide-solid/icons/trash";
+import Trash from "@lucide/solid/icons/trash";
 
 export default function WorkPage(props: { title: string }) {
   const [work, setWork] = createSignal<Syosetu | null>(null);
@@ -18,22 +18,18 @@ export default function WorkPage(props: { title: string }) {
   const [newChapterTitle, setNewChapterTitle] = createSignal("");
   const [error, setError] = createSignal<string | null>(null);
 
-  const refresh = () => {
-    const w = getSyosetu(props.title);
+  const refresh = (title = props.title) => {
+    const w = getSyosetu(title);
     setWork(w);
-    setChapters(w ? listChapters(props.title) : []);
+    setChapters(w ? listChapters(title) : []);
   };
 
-  createEffect(() => {
-    refresh();
-  });
+  createEffect(() => props.title, refresh);
 
-  onMount(() => {
-    onCleanup(
-      subscribeSync((state) => {
-        if (state.status !== "syncing") refresh();
-      }),
-    );
+  onSettled(() => {
+    return subscribeSync((state) => {
+      if (state.status !== "syncing") refresh();
+    });
   });
 
   const handleAddChapter = (e: Event) => {

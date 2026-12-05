@@ -4,6 +4,8 @@ Solid + Hono / Cloudflare Workers + Turso の小説エディターです。Googl
 
 ## 開発
 
+Node.js 22.12.0 以上と Bun が必要です。
+
 ```sh
 bun install
 cp .dev.vars.example .dev.vars

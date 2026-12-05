@@ -1,4 +1,4 @@
-import { createSignal, onMount, onCleanup, Show } from "solid-js";
+import { createSignal, onSettled, Show } from "solid-js";
 import HomePage from "./pages/HomePage";
 import WorkPage from "./pages/WorkPage";
 import ChapterEditPage from "./pages/ChapterEditPage";
@@ -48,24 +48,24 @@ export function navigate(to: string) {
 
 export default function App() {
   const [syncState, setSyncState] = createSignal(getSyncState());
-  onMount(() => {
+  onSettled(() => {
     applySettings(getSettings());
     setRoute(parseHash(window.location.hash));
     const handleHashChange = () => {
       setRoute(parseHash(window.location.hash));
       // Let editor cleanup persist its draft before collecting upload records.
-      queueMicrotask(() => {
+      onSettled(() => {
         void autoSyncOnNavigate();
       });
     };
     window.addEventListener("hashchange", handleHashChange);
     const unsubscribe = subscribeSync(setSyncState);
     const stopAutoSync = startAutoSync();
-    onCleanup(() => {
+    return () => {
       window.removeEventListener("hashchange", handleHashChange);
       unsubscribe();
       stopAutoSync();
-    });
+    };
   });
 
   return (
