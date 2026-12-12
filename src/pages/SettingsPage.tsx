@@ -372,7 +372,8 @@ export default function SettingsPage() {
       <p class="muted">
         保存した変更は約2秒まとめて自動送信します。画面移動・復帰時は直近の同期を再利用し、
         表示中の定期確認は変更がなければ90秒〜15分に間隔を延ばします。通信失敗時は間隔を空けて再試行します。
-        ここから手動でも同期できます。競合があった際はより新しい編集が優先されます。
+        直近に受信済みの場合、自動同期では送信だけを行うことがあります。ここから手動で送受信できます。
+        同じ作品を複数の端末やタブで同時に編集しないでください。
       </p>
       <div class="sync-panel">
         <p>
@@ -386,7 +387,7 @@ export default function SettingsPage() {
             when={syncState().lastSyncAt}
             fallback={<span>まだ同期したことはありません。</span>}
           >
-            最終同期: {formatDateTime(syncState().lastSyncAt!)}
+            最終受信: {formatDateTime(syncState().lastSyncAt!)}
           </Show>
         </p>
         <Show when={syncState().lastError}>
