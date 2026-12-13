@@ -492,6 +492,25 @@ export function markChapterClean(id: string): void {
   writeChapter(clean);
 }
 
+export function markLocalContentUnsynced(): void {
+  ensureInit();
+  for (const s of index.syosetuById.values()) {
+    if (s.deleted || s.dirty) continue;
+    const pending = { ...s, dirty: true };
+    writeSyosetu(pending);
+    index.syosetuById.set(pending.id, pending);
+    index.syosetuByTitle.set(pending.title, pending);
+    index.dirtySyosetuCount++;
+  }
+  for (const c of index.chapterById.values()) {
+    if (c.deleted || c.dirty) continue;
+    const pending = { ...c, dirty: true };
+    writeChapter(pending);
+    indexChapter(pending);
+  }
+  notifyLocalChange();
+}
+
 export function removeAcknowledgedTombstones(works: Syosetu[], chapters: Chapter[]): void {
   ensureInit();
   // Only remove the exact versions sent to the server. A new deletion may have

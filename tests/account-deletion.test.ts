@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import type { Client } from "@libsql/client";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +6,10 @@ import { join } from "node:path";
 import { AUTH_COOKIE, signSessionToken } from "../server/auth";
 import { makeDb } from "../server/db";
 import app from "../server/index";
+import { acceptSettings, getPendingSettings, getSettingsRecord, setSettings } from "../src/settings";
+import { getChapterById, getSyosetuById, saveChapter } from "../src/storage";
+import { downloadSync, getSyncState, resetLocalSyncMetadata, setSyncAccount, uploadSync } from "../src/sync";
+import { resetStorage, seedRecords } from "./helpers";
 
 const origin = "https://editor.example";
 let directory: string;
@@ -125,4 +129,63 @@ test("a database error rolls back all deletes without clearing the session cooki
   expect(response.status).toBe(500);
   expect(response.headers.has("Set-Cookie")).toBe(false);
   await expectCloudOwners("other", "writer");
+});
+
+test("re-registering after account deletion uploads existing local works, chapters, and settings", async () => {
+  const originalFetch = globalThis.fetch;
+  resetStorage();
+  setSyncAccount("writer");
+  try {
+    const { work, chapter } = seedRecords();
+    setSettings({ fontSize: 20, lineHeight: 1.8, theme: "dark", verticalWriting: true });
+    const settings = getSettingsRecord()!;
+    expect(acceptSettings(settings, "writer", settings)).toBe(true);
+
+    globalThis.fetch = mock(async () => Response.json({
+      serverTime: 101, syosetu: [], chapters: [],
+    })) as typeof fetch;
+    expect((await downloadSync()).ok).toBe(true);
+    expect(getSyncState().pendingPush).toBe(0);
+    expect(getSyncState().lastSyncAt).toBe(101);
+    expect(getPendingSettings("writer")).toBeNull();
+
+    expect((await deleteAccount({ Cookie: cookie, Origin: origin })).status).toBe(200);
+    setSyncAccount(null);
+    resetLocalSyncMetadata("writer");
+    expect(getSyosetuById(work.id)).toEqual({ ...work, dirty: true });
+    expect(getChapterById(chapter.id)).toEqual({ ...chapter, dirty: true });
+    expect(JSON.parse(localStorage.getItem(work.title)!)).toEqual({ ...work, dirty: true });
+    expect(JSON.parse(localStorage.getItem(`${work.title}_chapter_${chapter.page}`)!)).toEqual({
+      ...chapter, dirty: true,
+    });
+    expect(getSettingsRecord()).toEqual(settings);
+    expect(getPendingSettings("writer")).toEqual(settings);
+    setSyncAccount("writer");
+    expect(getSyncState().lastSyncAt).toBeNull();
+
+    saveChapter({ ...chapter, honbun: "edited after deletion" });
+    setSyncAccount("new-writer");
+    expect(getSyncState().pendingPush).toBe(3);
+    globalThis.fetch = mock(async (input, init) => {
+      expect(String(input)).toBe("/api/sync/push");
+      const body = JSON.parse(String(init?.body));
+      expect(body.syosetu).toEqual([expect.objectContaining({ id: work.id, plot: work.plot })]);
+      expect(body.chapters).toEqual([expect.objectContaining({
+        id: chapter.id, syosetuId: work.id, honbun: "edited after deletion",
+      })]);
+      expect(body.settings).toEqual(settings);
+      return Response.json({
+        results: {
+          syosetu: [{ id: work.id, winner: "client" }],
+          chapters: [{ id: chapter.id, winner: "client" }],
+        },
+        settings: body.settings,
+      });
+    }) as typeof fetch;
+    expect(await uploadSync()).toMatchObject({ ok: true, pushedSyosetu: 1, pushedChapters: 1 });
+    expect(getSyncState().pendingPush).toBe(0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setSyncAccount(null);
+  }
 });

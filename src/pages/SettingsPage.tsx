@@ -3,7 +3,7 @@ import { exportBackup, importBackup } from "../storage";
 import { getSettings, setSettings, subscribeSettings, type Settings } from "../settings";
 import type { Theme } from "../settings";
 import { navigate } from "../App";
-import { autoSyncOnNavigate, getSyncState, subscribeSync, syncNow, setSyncAccount, type SyncState } from "../sync";
+import { autoSyncOnNavigate, getSyncState, resetLocalSyncMetadata, subscribeSync, syncNow, setSyncAccount, type SyncState } from "../sync";
 import { PLANS, formatStorageBytes, type PlanId } from "../../shared/plans";
 import { LegalLinks } from "./static";
 
@@ -214,7 +214,8 @@ export default function SettingsPage() {
   };
 
   const handleCloudAccountDeletion = async () => {
-    if (!confirm(
+    const user = cloudUser();
+    if (!user || !confirm(
       "NetNovelEditorのアカウントとクラウドに同期したすべてのデータが完全に削除され、元に戻せません。このブラウザに保存されている作品や設定は残り、ログインせずに引き続き使えます。アカウントを削除しますか？",
     )) return;
 
@@ -228,6 +229,11 @@ export default function SettingsPage() {
       if (!res.ok) throw new Error("アカウントを削除できませんでした");
       clearCloudSession();
       setCloudNotice("アカウントを削除しました。");
+      try {
+        resetLocalSyncMetadata(user.id);
+      } catch {
+        alert("アカウントは削除されましたが、端末内データを次回の同期に備えることができませんでした。作品をバックアップしてください。");
+      }
     } catch {
       alert("アカウントの削除に失敗しました。時間をおいて再度お試しください。");
     } finally {
