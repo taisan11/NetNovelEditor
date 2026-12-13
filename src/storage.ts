@@ -119,6 +119,28 @@ function createIndex(): IndexState {
 let index: IndexState = createIndex();
 let initStarted = false;
 const IMPORT_JOURNAL_KEY = "netnoveleditor_import_journal_v1";
+// Stay outside the legacy title and title-plus-page key space.
+const DELETION_PREFIX = "netnoveleditor_deletion:".padEnd(MAX_TITLE + 40, ":");
+
+type Deletion = {
+  id: string;
+  syosetuId?: string;
+  updatedAt: number;
+  deleted: true;
+  dirty: true;
+};
+
+function deletionKey(record: { id: string; syosetuId?: string }): string {
+  return DELETION_PREFIX + (record.syosetuId === undefined ? "work:" : "chapter:") + record.id;
+}
+
+function isDeletion(value: unknown): value is Deletion {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Partial<Deletion>;
+  return typeof v.id === "string" && typeof v.updatedAt === "number" &&
+    v.deleted === true && v.dirty === true &&
+    (v.syosetuId === undefined || typeof v.syosetuId === "string");
+}
 
 interface ImportJournal {
   kind: "netnoveleditor-import";
@@ -156,10 +178,28 @@ function recoverPendingImport(): void {
 function rebuildFromStorage(): void {
   recoverPendingImport();
   index = createIndex();
-  for (const { record } of storedRecords()) indexRawRecord(record);
+  const records = Array.from(storedRecords());
+  const deletedWorks = new Map(
+    records.flatMap(({ record }) => !("syosetuId" in record) && record.deleted ? [[record.id, record] as const] : []),
+  );
+  for (const { key, record } of records) {
+    const parent = "syosetuId" in record && record.syosetuId !== undefined
+      ? deletedWorks.get(record.syosetuId)
+      : undefined;
+    if (!record.deleted && !parent) {
+      indexRawRecord(record);
+      continue;
+    }
+    if ((record.dirty && record.deleted) || parent?.dirty) {
+      const deletion = queueDeletion(record, Math.max(record.updatedAt, parent?.updatedAt ?? 0));
+      if (key !== deletionKey(deletion)) removeFromStorage(key);
+    } else {
+      removeFromStorage(key);
+    }
+  }
 }
 
-function* storedRecords(): Generator<{ key: string; raw: string; record: Syosetu | Chapter }> {
+function* storedRecords(): Generator<{ key: string; raw: string; record: Syosetu | Chapter | Deletion }> {
   if (typeof localStorage === "undefined") return;
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
@@ -173,7 +213,9 @@ function* storedRecords(): Generator<{ key: string; raw: string; record: Syosetu
     } catch {
       continue;
     }
-    if (isSyosetu(parsed) || isChapter(parsed)) yield { key, raw, record: parsed };
+    if (isSyosetu(parsed) || isChapter(parsed) || (isDeletion(parsed) && key === deletionKey(parsed))) {
+      yield { key, raw, record: parsed };
+    }
   }
 }
 
@@ -216,6 +258,64 @@ function removeFromStorage(key: string): void {
   localStorage.removeItem(key);
 }
 
+function queueDeletion(record: { id: string; syosetuId?: string }, updatedAt: number): Deletion {
+  const previous = record.syosetuId === undefined
+    ? index.syosetuById.get(record.id)
+    : index.chapterById.get(record.id);
+  const deletion: Deletion = {
+    id: record.id,
+    updatedAt: Math.max(updatedAt, previous?.updatedAt ?? 0),
+    deleted: true,
+    dirty: true,
+  };
+  if (record.syosetuId !== undefined) deletion.syosetuId = record.syosetuId;
+  if (typeof localStorage !== "undefined") localStorage.setItem(deletionKey(deletion), JSON.stringify(deletion));
+  if (deletion.syosetuId === undefined) {
+    index.syosetuById.set(deletion.id, { ...deletion, title: "", pages: 0, plot: "" });
+    if (!previous?.dirty) index.dirtySyosetuCount++;
+  } else {
+    if (previous?.dirty) index.dirtyChapterCount--;
+    indexChapter({ ...deletion, syosetuId: deletion.syosetuId, Syosetu_title: "", title: "", page: 0, honbun: "" });
+  }
+  return deletion;
+}
+
+function removeWorkRecord(s: Syosetu): void {
+  if (s.deleted) removeFromStorage(deletionKey(s));
+  if (index.syosetuByTitle.get(s.title) === s) {
+    removeFromStorage(s.title);
+    index.syosetuByTitle.delete(s.title);
+  }
+  index.syosetuById.delete(s.id);
+  if (s.dirty) index.dirtySyosetuCount--;
+}
+
+function removeChapterRecord(c: Chapter): void {
+  if (c.deleted) {
+    removeFromStorage(deletionKey(c));
+  } else if (typeof localStorage !== "undefined") {
+    const key = chapterStorageKey(c);
+    const raw = localStorage.getItem(key);
+    if (raw && (JSON.parse(raw) as { id?: string } | null)?.id === c.id) removeFromStorage(key);
+  }
+  unindexChapter(c);
+}
+
+export function removeSyncedWork(id: string): number {
+  ensureInit();
+  const work = index.syosetuById.get(id);
+  if (work) removeWorkRecord(work);
+  const children = Array.from(index.chaptersBySyosetuId.get(id)?.values() ?? []);
+  for (const child of children) removeChapterRecord(child);
+  return children.length;
+}
+
+export function removeSyncedChapter(id: string): void {
+  ensureInit();
+  const chapter = index.chapterById.get(id);
+  if (chapter) removeChapterRecord(chapter);
+}
+
 export function setSyosetu(
   input: Omit<Syosetu, "id" | "updatedAt" | "dirty"> & {
     id?: string;
@@ -229,6 +329,8 @@ export function setSyosetu(
   const plot = validatePlot(input.plot);
   const existing = index.syosetuByTitle.get(title);
   const id = input.id ?? existing?.id ?? newId();
+  const pending = index.syosetuById.get(id);
+  if (pending?.deleted) removeWorkRecord(pending);
   const prevDirty = existing?.dirty;
   const next: Syosetu = {
     id,
@@ -236,7 +338,7 @@ export function setSyosetu(
     pages: input.pages,
     plot,
     updatedAt: input.updatedAt ?? now,
-    deleted: input.deleted ?? false,
+    deleted: false,
     dirty: input.dirty ?? true,
   };
   if (existing && existing.title !== next.title) {
@@ -328,13 +430,12 @@ export function setChapter(
     page: input.page,
     honbun,
     updatedAt: input.updatedAt ?? now,
-    deleted: input.deleted ?? false,
+    deleted: false,
     dirty: input.dirty ?? true,
     honbunClearRequested: input.honbunClearRequested ?? existing?.honbunClearRequested ?? false,
   };
-  if (existing && (existing.syosetuId !== next.syosetuId || existing.page !== next.page)) {
-    unindexChapter(existing);
-    removeFromStorage(chapterStorageKey(existing));
+  if (existing && (existing.deleted || existing.syosetuId !== next.syosetuId || existing.page !== next.page)) {
+    removeChapterRecord(existing);
   } else if (prevDirty) {
     index.dirtyChapterCount--;
   }
@@ -419,7 +520,9 @@ export function deleteChapter(Syosetu_title: string, page: number): void {
   ensureInit();
   const c = getChapter(Syosetu_title, page);
   if (!c) return;
-  setChapter({ ...c, deleted: true, updatedAt: Date.now(), dirty: true });
+  removeChapterRecord(c);
+  queueDeletion(c, Math.max(Date.now(), c.updatedAt + 1));
+  notifyLocalChange();
 }
 
 export function deleteSyosetu(title: string): void {
@@ -427,16 +530,19 @@ export function deleteSyosetu(title: string): void {
   const s = getSyosetu(title);
   if (!s) return;
 
-  const now = Date.now();
-  setSyosetu({ ...s, deleted: true, updatedAt: now, dirty: true });
+  const now = Math.max(Date.now(), s.updatedAt + 1);
+  removeWorkRecord(s);
+  queueDeletion(s, now);
 
   // Keep child tombstones locally so an offline work deletion can be retried
   // and cleaned up only after the dedicated delete request succeeds.
-  const chapters = index.chaptersBySyosetuId.get(s.id);
-  for (const c of chapters?.values() ?? []) {
+  const chapters = Array.from(index.chaptersBySyosetuId.get(s.id)?.values() ?? []);
+  for (const c of chapters) {
     if (c.deleted) continue;
-    setChapter({ ...c, deleted: true, updatedAt: now, dirty: true });
+    removeChapterRecord(c);
+    queueDeletion(c, Math.max(now, c.updatedAt + 1));
   }
+  notifyLocalChange();
 }
 
 export function listChapters(Syosetu_title: string): Chapter[] {
@@ -474,7 +580,7 @@ export function listDirtyChapters(): Chapter[] {
 export function markSyosetuClean(id: string): void {
   ensureInit();
   const s = index.syosetuById.get(id);
-  if (!s) return;
+  if (!s || s.deleted) return;
   if (s.dirty) index.dirtySyosetuCount--;
   const clean: Syosetu = { ...s, dirty: false };
   index.syosetuById.set(id, clean);
@@ -485,7 +591,7 @@ export function markSyosetuClean(id: string): void {
 export function markChapterClean(id: string): void {
   ensureInit();
   const c = index.chapterById.get(id);
-  if (!c) return;
+  if (!c || c.deleted) return;
   if (c.dirty) index.dirtyChapterCount--;
   const clean: Chapter = { ...c, dirty: false, honbunClearRequested: false };
   indexChapter(clean);
@@ -498,16 +604,12 @@ export function removeAcknowledgedTombstones(works: Syosetu[], chapters: Chapter
   // happened while a request was in flight and must remain pending.
   for (const s of works) {
     if (s.deleted && index.syosetuById.get(s.id) === s) {
-      removeFromStorage(s.title);
-      index.syosetuById.delete(s.id);
-      if (index.syosetuByTitle.get(s.title) === s) index.syosetuByTitle.delete(s.title);
-      if (s.dirty) index.dirtySyosetuCount--;
+      removeWorkRecord(s);
     }
   }
   for (const c of chapters) {
     if (c.deleted && index.chapterById.get(c.id) === c) {
-      removeFromStorage(chapterStorageKey(c));
-      unindexChapter(c);
+      removeChapterRecord(c);
     }
   }
 }
@@ -517,7 +619,7 @@ export function nextChapterPage(Syosetu_title: string): number {
   const list = index.chaptersBySyosetuId.get(getSyosetu(Syosetu_title)?.id ?? "");
   if (!list) return 1;
   let max = 0;
-  for (const c of list.values()) if (c.page > max) max = c.page;
+  for (const c of list.values()) if (!c.deleted && c.page > max) max = c.page;
   return max + 1;
 }
 
@@ -654,6 +756,13 @@ export function importBackup(json: string): ImportResult {
       dirty: true,
       honbunClearRequested: c.honbun === "",
     });
+  }
+  const chapterIds = new Set(chapters.map((c) => c.id));
+  for (const { key, raw, record } of storedRecords()) {
+    if (!isDeletion(record) || key !== deletionKey(record)) continue;
+    if (record.syosetuId === undefined ? !workById.has(record.id) : !chapterIds.has(record.id)) {
+      entries.set(key, raw);
+    }
   }
 
   // Persist the rollback data BEFORE removing anything. If quota is exhausted,

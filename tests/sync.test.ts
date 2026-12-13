@@ -485,11 +485,45 @@ test.each([
     const result = await downloadSync();
     expect(result.pulledSyosetu).toBe(applied ? 1 : 0);
     expect(result.pulledChapters).toBe(applied ? 1 : 0);
-    expect(storage.listAllSyosetuIncludingDirty()[0]?.plot).toBe(applied ? "server" : work.plot);
-    expect(storage.listAllChapters()[0]?.honbun).toBe(applied ? "server" : chapter.honbun);
+    expect(storage.listAllSyosetuIncludingDirty()[0]?.plot).toBe(applied ? (deleted ? undefined : "server") : work.plot);
+    expect(storage.listAllChapters()[0]?.honbun).toBe(applied ? (deleted ? undefined : "server") : chapter.honbun);
+    if (applied && deleted) {
+      expect(localStorage.getItem(work.title)).toBeNull();
+      expect(localStorage.getItem("work_chapter_1")).toBeNull();
+    }
     expect(storage.pendingPushCount()).toBe(dirty ? 2 : 0);
   },
 );
+
+test("a server-winning work deletion removes its local children from disk", async () => {
+  const { work } = seedRecords();
+  storage.saveSyosetu({ ...work, plot: "stale edit" });
+  globalThis.fetch = mock(async () => Response.json({
+    ok: true,
+    results: {
+      syosetu: [{ id: work.id, winner: "server", server: { id: work.id, deleted: true } }],
+      chapters: [],
+    },
+  })) as typeof fetch;
+  expect(await uploadSync()).toMatchObject({ ok: true, serverWinsSyosetu: 1 });
+  expect(storage.listAllSyosetuIncludingDirty()).toEqual([]);
+  expect(storage.listAllChapters()).toEqual([]);
+  expect(localStorage.length).toBe(0);
+});
+
+test("a remote chapter deletion does not erase its replacement at the same page", async () => {
+  const { work, chapter } = seedRecords();
+  const replacement = { ...chapter, id: "replacement", updatedAt: 102, honbun: "replacement body" };
+  globalThis.fetch = mock(async () => Response.json({
+    serverTime: 200,
+    syosetu: [],
+    chapters: [replacement, { ...chapter, updatedAt: 101, deleted: true }],
+  })) as typeof fetch;
+  expect(await downloadSync()).toMatchObject({ ok: true, pulledChapters: 2 });
+  expect(storage.getChapterById(chapter.id)).toBeNull();
+  expect(storage.getChapter(work.title, chapter.page)?.id).toBe(replacement.id);
+  expect(JSON.parse(localStorage.getItem("work_chapter_1")!)).toMatchObject({ id: replacement.id, honbun: replacement.honbun });
+});
 
 test("download creates live records but does not create unknown tombstones", async () => {
   globalThis.fetch = mock(async () =>

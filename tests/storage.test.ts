@@ -280,8 +280,9 @@ test("acknowledged chapter deletion clears its indexes and allows a new first pa
   const tombstone = storage.listDirtyChapters()[0]!;
   expect(storage.isCurrentRecord(tombstone)).toBe(true);
   expect(storage.getChapter(work.title, chapter.page)).toBeNull();
+  expect(localStorage.getItem("work_chapter_1")).toBeNull();
   expect(storage.listChapters(work.title)).toEqual([]);
-  expect(storage.nextChapterPage(work.title)).toBe(2);
+  expect(storage.nextChapterPage(work.title)).toBe(1);
   storage.removeAcknowledgedTombstones([], [tombstone]);
   expect(storage.listAllChapters()).toEqual([]);
   expect(storage.pendingPushCount()).toBe(0);
@@ -321,4 +322,34 @@ test("work deletion marks only its own chapters pending", () => {
   expect(storage.listChapters(other.title)).toEqual([storage.getChapterById(otherChapter.id)!]);
   expect(storage.getSyosetuById(other.id)?.deleted).toBe(false);
   expect(storage.pendingPushCount()).toBe(2);
+});
+
+test("an offline work deletion stores only retry metadata and permits a new work with the same title", () => {
+  const { work, chapter } = seedRecords();
+  storage.deleteSyosetu(work.title);
+  expect(Array.from({ length: localStorage.length }, (_, i) => JSON.parse(localStorage.getItem(localStorage.key(i)!)!)))
+    .toEqual([
+      { id: work.id, updatedAt: expect.any(Number), dirty: true, deleted: true },
+      { id: chapter.id, syosetuId: work.id, updatedAt: expect.any(Number), dirty: true, deleted: true },
+    ]);
+  const replacement = storage.saveSyosetu({ title: work.title, pages: 0, plot: "replacement" });
+  expect(replacement.id).not.toBe(work.id);
+  storage.removeAcknowledgedTombstones(
+    storage.listDirtySyosetu().filter((record) => record.deleted),
+    storage.listDirtyChapters(),
+  );
+  expect(storage.getSyosetu(work.title)).toEqual(replacement);
+  expect(localStorage.length).toBe(1);
+});
+
+test("storage initialization scrubs legacy dirty tombstones and removes clean ones", async () => {
+  const { work, chapter } = seedRecords();
+  localStorage.setItem(work.title, JSON.stringify({ ...work, deleted: true, dirty: true }));
+  localStorage.setItem("clean", JSON.stringify({ ...work, id: "clean", title: "clean", deleted: true, dirty: false }));
+  const reloaded = await import("../src/storage?legacy-delete");
+  expect(reloaded.listDirtySyosetu().map(({ id, plot }) => ({ id, plot }))).toEqual([{ id: work.id, plot: "" }]);
+  expect(reloaded.listDirtyChapters().map(({ id, honbun }) => ({ id, honbun }))).toEqual([{ id: chapter.id, honbun: "" }]);
+  expect(localStorage.getItem(work.title)).toBeNull();
+  expect(localStorage.getItem("work_chapter_1")).toBeNull();
+  expect(localStorage.getItem("clean")).toBeNull();
 });

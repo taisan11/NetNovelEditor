@@ -9,6 +9,8 @@ import {
   setSyosetu,
   setChapter,
   removeAcknowledgedTombstones,
+  removeSyncedWork,
+  removeSyncedChapter,
   pendingPushCount,
   type Syosetu,
   type Chapter,
@@ -396,7 +398,8 @@ export async function uploadSync(): Promise<PushDirtyResult> {
       markSyosetuClean(r.id);
       result.pushedSyosetu++;
     } else if (r.winner === "server" && r.server) {
-      setSyosetu(toClientSyosetu(r.server as ServerSyosetu));
+      if (r.server.deleted) removeSyncedWork(r.id);
+      else setSyosetu(toClientSyosetu(r.server as ServerSyosetu));
       result.serverWinsSyosetu++;
     }
   }
@@ -408,7 +411,8 @@ export async function uploadSync(): Promise<PushDirtyResult> {
       result.pushedChapters++;
     } else if (r.winner === "server" && r.server) {
       const server = r.server as ServerChapter;
-      setChapter(toClientChapter(server, sent.Syosetu_title));
+      if (server.deleted) removeSyncedChapter(r.id);
+      else setChapter(toClientChapter(server, sent.Syosetu_title));
       result.serverWinsChapters++;
     }
   }
@@ -467,9 +471,17 @@ export async function downloadSync(): Promise<PullResult> {
 
   let pulledSyosetu = 0;
   let pulledChapters = 0;
+  const deletedParents = new Set<string>();
 
   for (const server of res.data.syosetu) {
     const local = localSyosetu.get(server.id);
+    if (server.deleted && (!local || shouldApplyServerRecord(server, local))) {
+      deletedParents.add(server.id);
+      titleBySyosetuId.delete(server.id);
+      pulledChapters += removeSyncedWork(server.id);
+      if (local) pulledSyosetu++;
+      continue;
+    }
     // A save or backup import may have happened while the request was in flight.
     // Never replace an unsent local version during the download phase.
     if (!shouldApplyServerRecord(server, local)) continue;
@@ -479,8 +491,14 @@ export async function downloadSync(): Promise<PullResult> {
   }
 
   for (const server of res.data.chapters) {
+    if (deletedParents.has(server.syosetuId)) continue;
     const local = localChapters.get(server.id);
     if (!shouldApplyServerRecord(server, local)) continue;
+    if (server.deleted) {
+      removeSyncedChapter(server.id);
+      pulledChapters++;
+      continue;
+    }
     const syosetuTitle = titleBySyosetuId.get(server.syosetuId) ?? local?.Syosetu_title ?? "";
     if (!syosetuTitle) continue;
 
