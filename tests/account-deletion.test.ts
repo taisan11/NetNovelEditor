@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { Client } from "@libsql/client";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AUTH_COOKIE, signSessionToken } from "../server/auth";
+import { makeDb } from "../server/db";
+import app from "../server/index";
+
+const origin = "https://editor.example";
+let directory: string;
+let client: Client;
+let env: NonNullable<Parameters<typeof app.request>[2]>;
+let cookie: string;
+
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), "nne-account-deletion-"));
+  env = {
+    TURSO_URL: `file:${join(directory, "test.sqlite")}`,
+    TURSO_TOKEN: "",
+    JWT_SECRET: "test-only-session-secret-at-least-32-bytes",
+    GOOGLE_ID: "",
+    GOOGLE_SECRET: "",
+    GOOGLE_REDIRECT_URI: "",
+    RATE_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  client = makeDb(env.TURSO_URL, env.TURSO_TOKEN).$client;
+  await client.executeMultiple(`
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL);
+    CREATE TABLE account_plans (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE user_settings (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE syosetu (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE chapter (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      syosetu_id TEXT NOT NULL REFERENCES syosetu(id) ON DELETE CASCADE
+    );
+    INSERT INTO users VALUES ('other', 'other@example.com'), ('writer', 'writer@example.com');
+  `);
+  cookie = `${AUTH_COOKIE}=${await signSessionToken(env.JWT_SECRET, {
+    sub: "writer", email: "writer@example.com",
+  })}`;
+});
+
+afterEach(() => {
+  client.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+async function seedCloudData() {
+  await client.executeMultiple(`
+    INSERT INTO account_plans VALUES ('other'), ('writer');
+    INSERT INTO user_settings VALUES ('other'), ('writer');
+    INSERT INTO syosetu VALUES ('other-work', 'other'), ('writer-work', 'writer');
+    INSERT INTO chapter VALUES
+      ('other-chapter', 'other', 'other-work'), ('writer-chapter', 'writer', 'writer-work');
+  `);
+}
+
+async function expectCloudOwners(...owners: string[]) {
+  const users = await client.execute("SELECT id FROM users ORDER BY id");
+  expect(users.rows.map((row) => row.id)).toEqual(owners);
+  for (const table of ["account_plans", "user_settings", "syosetu", "chapter"]) {
+    const { rows } = await client.execute(`SELECT user_id FROM ${table} ORDER BY user_id`);
+    expect(rows.map((row) => row.user_id)).toEqual(owners);
+  }
+}
+
+function deleteAccount(headers?: HeadersInit) {
+  return app.request(`${origin}/api/auth/account`, { method: "DELETE", headers }, env);
+}
+
+test("account deletion removes only the signed-in user's cloud data and clears the session cookie", async () => {
+  await seedCloudData();
+  const response = await deleteAccount({ Cookie: cookie, Origin: origin });
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(response.headers.get("Set-Cookie")).toContain(`${AUTH_COOKIE}=;`);
+  expect(response.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  await expectCloudOwners("other");
+});
+
+test("deleting an account with no cloud data invalidates its old JWT on other requests", async () => {
+  const headers = { Cookie: cookie };
+  expect((await deleteAccount(headers)).status).toBe(200);
+
+  const me = await app.request(`${origin}/api/auth/me`, { headers }, env);
+  expect(me.status).toBe(200);
+  expect(await me.json()).toEqual({ user: null });
+
+  const sync = await app.request(`${origin}/api/sync/snapshot`, { headers }, env);
+  expect(sync.status).toBe(401);
+  expect((await deleteAccount(headers)).status).toBe(401);
+});
+
+test("account deletion requires authentication", async () => {
+  const response = await deleteAccount({ Origin: origin });
+  expect(response.status).toBe(401);
+  expect(response.headers.has("Set-Cookie")).toBe(false);
+});
+
+test("account deletion rejects a foreign origin", async () => {
+  await seedCloudData();
+  const response = await deleteAccount({ Cookie: cookie, Origin: "https://foreign.example" });
+  expect(response.status).toBe(403);
+  expect(response.headers.has("Set-Cookie")).toBe(false);
+  await expectCloudOwners("other", "writer");
+});
+
+test("a database error rolls back all deletes without clearing the session cookie", async () => {
+  await seedCloudData();
+  await client.execute(`
+    CREATE TRIGGER block_account_delete BEFORE DELETE ON users
+    BEGIN SELECT RAISE(ABORT, 'test error'); END;
+  `);
+
+  const response = await deleteAccount({ Cookie: cookie, Origin: origin });
+  expect(response.status).toBe(500);
+  expect(response.headers.has("Set-Cookie")).toBe(false);
+  await expectCloudOwners("other", "writer");
+});

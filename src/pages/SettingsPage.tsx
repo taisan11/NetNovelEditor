@@ -188,6 +188,12 @@ export default function SettingsPage() {
     window.location.assign("/api/auth/google");
   };
 
+  const clearCloudSession = () => {
+    setCloudUser(null);
+    setSyncAccount(null);
+    setCloudNotice(null);
+  };
+
   const handleCloudLogout = async () => {
     setCloudBusy(true);
     setCloudError(null);
@@ -197,13 +203,33 @@ export default function SettingsPage() {
         credentials: "include",
       });
       if (!res.ok) throw new Error("サーバーでログアウトできませんでした");
-      setCloudUser(null);
-      setSyncAccount(null);
-      setCloudNotice(null);
+      clearCloudSession();
     } catch (err) {
       setCloudError(
         `ログアウトに失敗しました: ${err instanceof Error ? err.message : String(err)}`,
       );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudAccountDeletion = async () => {
+    if (!confirm(
+      "NetNovelEditorのアカウントとクラウドに同期したすべてのデータが完全に削除され、元に戻せません。このブラウザに保存されている作品や設定は残り、ログインせずに引き続き使えます。アカウントを削除しますか？",
+    )) return;
+
+    setCloudBusy(true);
+    setCloudError(null);
+    try {
+      const res = await fetch("/api/auth/account", {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("アカウントを削除できませんでした");
+      clearCloudSession();
+      setCloudNotice("アカウントを削除しました。");
+    } catch {
+      alert("アカウントの削除に失敗しました。時間をおいて再度お試しください。");
     } finally {
       setCloudBusy(false);
     }
@@ -333,9 +359,19 @@ export default function SettingsPage() {
           <p>
             ログイン中: <strong>{(cloudUser() as CloudUser).email}</strong>
           </p>
-          <button type="button" onClick={handleCloudLogout} disabled={cloudBusy()}>
-            ログアウト
-          </button>
+          <div class="cloud-login-actions">
+            <button type="button" onClick={handleCloudLogout} disabled={cloudBusy()}>
+              ログアウト
+            </button>
+            <button
+              type="button"
+              class="danger"
+              onClick={handleCloudAccountDeletion}
+              disabled={cloudBusy()}
+            >
+              アカウント削除
+            </button>
+          </div>
         </div>
       </Show>
       <Show when={cloudError()}>
