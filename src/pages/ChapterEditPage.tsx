@@ -1,5 +1,5 @@
 import { createSignal, createEffect, Show, onSettled } from "solid-js";
-import { getSyosetu, getSyosetuById, getChapter, getChapterById, saveChapter, saveSyosetu, deleteChapter } from "../storage";
+import { getSyosetu, getChapter, saveChapter, saveSyosetu, deleteChapter } from "../storage";
 import type { Syosetu, Chapter } from "../storage";
 import { navigate } from "../App";
 import { subscribeSync } from "../sync";
@@ -147,8 +147,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
   );
 
   const persistHonbun = () => {
-    const active = chapter();
-    const c = active && getChapterById(active.id);
+    const c = getChapter(props.syosetuTitle, props.page) ?? chapter();
     if (!c || !honbunDirty()) return;
     const nextHonbun = honbun();
     const saved = saveChapter({
@@ -160,8 +159,7 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
   };
 
   const persistPlot = () => {
-    const active = work();
-    const w = active && getSyosetuById(active.id);
+    const w = getSyosetu(props.syosetuTitle) ?? work();
     if (!w || !plotDirty()) return;
     setWork(saveSyosetu({ ...w, plot: plot() }));
     setPlotDirty(false);
@@ -193,8 +191,8 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
     const c = chapter();
     if (!c) return;
     if (!confirm(`話「${c.title}」を削除しますか？`)) return;
+    persistHonbun();
     deleteChapter(c.Syosetu_title, c.page);
-    setHonbunDirty(false);
     navigate(`/${encodeURIComponent(props.syosetuTitle)}`);
   };
 
@@ -228,18 +226,17 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
       if (state.status === "syncing") return;
       const w = getSyosetu(props.syosetuTitle);
       const c = getChapter(props.syosetuTitle, props.page);
-      // Background downloads must not reset a draft for an existing record.
-      if (chapter()?.id !== c?.id) setHonbunDirty(false);
-      if (work()?.id !== w?.id) setPlotDirty(false);
+      // Background downloads must not reset a draft, its caret or undo history.
+      if ((!w || !c) && (honbunDirty() || plotDirty())) return;
       setWork(w);
       setChapterData(c);
-      if (!c || (!honbunDirty() && honbun() !== c.honbun)) {
-        setHonbun(c?.honbun ?? "");
-        honbunHistory.init(c?.honbun ?? "");
+      if (c && !honbunDirty() && honbun() !== c.honbun) {
+        setHonbun(c.honbun);
+        honbunHistory.init(c.honbun);
       }
-      if (!w || (!plotDirty() && plot() !== w.plot)) {
-        setPlot(w?.plot ?? "");
-        plotHistory.init(w?.plot ?? "");
+      if (w && !plotDirty() && plot() !== w.plot) {
+        setPlot(w.plot);
+        plotHistory.init(w.plot);
       }
     });
     return () => {

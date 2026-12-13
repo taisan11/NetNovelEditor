@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { and, eq, gt, lt, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, lt, inArray } from "drizzle-orm";
 import { syosetu, chapter, userSettings, type SyosetuRow, type ChapterRow } from "./schema";
 import { getPlanInfo, withQuota } from "./plans";
 import { isSettingsRecord, type SettingsRecord } from "../shared/settings";
@@ -47,20 +47,6 @@ interface PushResultEntry {
   server?: SyosetuPayload | ChapterPayload;
 }
 
-const deletedWork = { deleted: true, title: "", pages: 0, plot: "" } as const;
-const deletedChapter = { deleted: true, title: "", page: 0, honbun: "" } as const;
-
-async function deleteWorkChapters(
-  db: Pick<ReturnType<typeof makeDb>, "update">,
-  userId: string,
-  workId: string,
-  updatedAt: number,
-) {
-  await db.update(chapter)
-    .set({ ...deletedChapter, updatedAt: sql`case when ${chapter.deleted} then ${chapter.updatedAt} else max(${chapter.updatedAt} + 1, ${updatedAt}) end` })
-    .where(and(eq(chapter.userId, userId), eq(chapter.syosetuId, workId)));
-}
-
 function toMs(value: number | Date): Date {
   return value instanceof Date ? value : new Date(value);
 }
@@ -78,7 +64,6 @@ function asSyosetuPayload(row: SyosetuRow): SyosetuPayload {
     createdAt: row.createdAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
     deleted: row.deleted,
-    ...(row.deleted ? deletedWork : {}),
   };
 }
 
@@ -92,7 +77,6 @@ function asChapterPayload(row: ChapterRow): ChapterPayload {
     createdAt: row.createdAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
     deleted: row.deleted,
-    ...(row.deleted ? deletedChapter : {}),
   };
 }
 
@@ -125,17 +109,14 @@ app.get("/snapshot", async (c) => {
 
   const [sRows, cRows, settingsRows, plan] = await Promise.all([
     db.select().from(syosetu).where(sWhere),
-    db.select({ chapter, parentDeleted: syosetu.deleted }).from(chapter)
-      .innerJoin(syosetu, and(eq(chapter.syosetuId, syosetu.id), eq(chapter.userId, syosetu.userId)))
-      .where(cWhere),
+    db.select().from(chapter).where(cWhere),
     db.select().from(userSettings).where(eq(userSettings.userId, user.id)),
     getPlanInfo(db, user.id),
   ]);
 
   return c.json({
     syosetu: sRows.map(asSyosetuPayload),
-    chapters: cRows.map(({ chapter, parentDeleted }) =>
-      asChapterPayload({ ...chapter, deleted: chapter.deleted || parentDeleted })),
+    chapters: cRows.map(asChapterPayload),
     settings: settingsRows[0]
       ? { values: settingsRows[0].values, updatedAt: settingsRows[0].updatedAt.getTime() }
       : null,
@@ -148,35 +129,48 @@ app.delete("/chapter/:id", async (c) => {
   const user = c.get("user")!;
   const id = c.req.param("id");
   const db = makeDb(c.env.TURSO_URL, c.env.TURSO_TOKEN);
-  const [deleted] = await db
-    .update(chapter)
-    .set({ ...deletedChapter, updatedAt: sql`case when ${chapter.deleted} then ${chapter.updatedAt} else max(${chapter.updatedAt} + 1, ${Date.now()}) end` })
+  const existing = await db
+    .select()
+    .from(chapter)
     .where(and(eq(chapter.userId, user.id), eq(chapter.id, id)))
-    .returning({ updatedAt: chapter.updatedAt });
-  return deleted
-    ? c.json({ ok: true, deleted: true, updatedAt: deleted.updatedAt.getTime() })
-    : c.json({ ok: true, deleted: false });
+    .limit(1);
+
+  if (existing.length === 0) return c.json({ ok: true, deleted: false });
+
+  const deletedAt = Date.now();
+  await db
+    .update(chapter)
+    .set({ deleted: true, title: "", honbun: "", updatedAt: toMs(deletedAt) })
+    .where(and(eq(chapter.userId, user.id), eq(chapter.id, id)));
+
+  return c.json({ ok: true, deleted: true, updatedAt: deletedAt });
 });
 
 app.delete("/syosetu/:id", async (c) => {
   const user = c.get("user")!;
   const id = c.req.param("id");
   const db = makeDb(c.env.TURSO_URL, c.env.TURSO_TOKEN);
-  const updatedAt = await db.transaction(async (tx) => {
-    const [deleted] = await tx
+  const existing = await db
+    .select()
+    .from(syosetu)
+    .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, id)))
+    .limit(1);
+
+  if (existing.length === 0) return c.json({ ok: true, deleted: false });
+
+  const deletedAt = Date.now();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(chapter)
+      .set({ deleted: true, title: "", honbun: "", updatedAt: toMs(deletedAt) })
+      .where(and(eq(chapter.userId, user.id), eq(chapter.syosetuId, id)));
+    await tx
       .update(syosetu)
-      .set({ ...deletedWork, updatedAt: sql`case when ${syosetu.deleted} then ${syosetu.updatedAt} else max(${syosetu.updatedAt} + 1, ${Date.now()}) end` })
-      .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, id)))
-      .returning({ updatedAt: syosetu.updatedAt });
-    if (!deleted) return;
-    const at = deleted.updatedAt.getTime();
-    await deleteWorkChapters(tx, user.id, id, at);
-    return at;
+      .set({ deleted: true, title: "", plot: "", updatedAt: toMs(deletedAt) })
+      .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, id)));
   });
 
-  return updatedAt !== undefined
-    ? c.json({ ok: true, deleted: true, updatedAt })
-    : c.json({ ok: true, deleted: false });
+  return c.json({ ok: true, deleted: true, updatedAt: deletedAt });
 });
 
 app.post(
@@ -214,13 +208,12 @@ app.post(
         await db.insert(syosetu).values({
           id: body.id,
           userId: user.id,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           pages: body.pages ?? 0,
-          plot: body.plot ?? "",
+          plot: body.deleted ? "" : (body.plot ?? ""),
           createdAt: toMs(body.createdAt ?? now),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
-          ...(body.deleted ? deletedWork : {}),
         });
         return c.json({ ok: true, winner: "client", appliedAt: now });
       }
@@ -238,15 +231,13 @@ app.post(
       await db
         .update(syosetu)
         .set({
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           pages: body.pages ?? row.pages,
-          plot: body.plot ?? row.plot,
+          plot: body.deleted ? "" : (body.plot ?? row.plot),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
-          ...(body.deleted ? deletedWork : {}),
         })
         .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, body.id)));
-      if (body.deleted) await deleteWorkChapters(db, user.id, body.id, clientUpdated);
 
       return c.json({ ok: true, winner: "client", appliedAt: clientUpdated });
     });
@@ -282,7 +273,7 @@ app.post(
         .from(syosetu)
         .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, body.syosetuId)))
         .limit(1);
-      if (parent.length === 0 || parent[0].deleted) {
+      if (parent.length === 0) {
         return c.json(jsonError("紐づく作品が見つかりません"), 400);
       }
 
@@ -300,13 +291,12 @@ app.post(
           id: body.id,
           syosetuId: body.syosetuId,
           userId: user.id,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           page: body.page,
-          honbun: body.honbun ?? "",
+          honbun: body.deleted ? "" : (body.honbun ?? ""),
           createdAt: toMs(body.createdAt ?? now),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
-          ...(body.deleted ? deletedChapter : {}),
         });
         return c.json({ ok: true, winner: "client", appliedAt: now });
       }
@@ -334,12 +324,11 @@ app.post(
         .update(chapter)
         .set({
           syosetuId: body.syosetuId,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           page: body.page,
-          honbun: body.honbun ?? row.honbun,
+          honbun: body.deleted ? "" : (body.honbun ?? row.honbun),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
-          ...(body.deleted ? deletedChapter : {}),
         })
         .where(and(eq(chapter.userId, user.id), eq(chapter.id, body.id)));
 
@@ -431,28 +420,25 @@ app.post(
           await tx.insert(syosetu).values({
             id: s.id,
             userId: user.id,
-            title: s.title,
+            title: s.deleted ? "" : s.title,
             pages: s.pages ?? 0,
-            plot: s.plot ?? "",
+            plot: s.deleted ? "" : (s.plot ?? ""),
             createdAt: toMs(s.createdAt ?? s.updatedAt),
             updatedAt: toMs(s.updatedAt),
             deleted: !!s.deleted,
-            ...(s.deleted ? deletedWork : {}),
           });
           sResults.push({ id: s.id, winner: "client" });
         } else if (s.updatedAt > existing.updatedAt.getTime()) {
           await tx
             .update(syosetu)
             .set({
-              title: s.title,
+              title: s.deleted ? "" : s.title,
               pages: s.pages ?? existing.pages,
-              plot: s.plot ?? existing.plot,
+              plot: s.deleted ? "" : (s.plot ?? existing.plot),
               updatedAt: toMs(s.updatedAt),
               deleted: !!s.deleted,
-              ...(s.deleted ? deletedWork : {}),
             })
             .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, s.id)));
-          if (s.deleted) await deleteWorkChapters(tx, user.id, s.id, s.updatedAt);
           sResults.push({ id: s.id, winner: "client" });
         } else {
           sResults.push({
@@ -476,10 +462,10 @@ app.post(
         );
         if (parentIds.length > 0) {
           const parents = await tx
-            .select({ id: syosetu.id, deleted: syosetu.deleted, updatedAt: syosetu.updatedAt })
+            .select({ id: syosetu.id })
             .from(syosetu)
             .where(and(eq(syosetu.userId, user.id), inArray(syosetu.id, parentIds)));
-          const parentsById = new Map(parents.map((p) => [p.id, p]));
+          const parentSet = new Set(parents.map((p) => p.id));
           const existingChapters =
             ids.length > 0
               ? await tx
@@ -491,30 +477,19 @@ app.post(
 
           for (const ch of body.chapters) {
             if (typeof ch.id !== "string" || typeof ch.updatedAt !== "number") continue;
-            const parent = parentsById.get(ch.syosetuId);
-            if (!parent) continue;
-            if (parent.deleted) {
-              cResults.push({
-                id: ch.id,
-                winner: "server",
-                server: { ...deletedChapter, id: ch.id, syosetuId: ch.syosetuId,
-                  createdAt: parent.updatedAt.getTime(), updatedAt: parent.updatedAt.getTime() },
-              });
-              continue;
-            }
+            if (!parentSet.has(ch.syosetuId)) continue;
             const existing = existingMap.get(ch.id);
             if (!existing) {
               await tx.insert(chapter).values({
                 id: ch.id,
                 syosetuId: ch.syosetuId,
                 userId: user.id,
-                title: ch.title,
+                title: ch.deleted ? "" : ch.title,
                 page: ch.page,
-                honbun: ch.honbun ?? "",
+                honbun: ch.deleted ? "" : (ch.honbun ?? ""),
                 createdAt: toMs(ch.createdAt ?? ch.updatedAt),
                 updatedAt: toMs(ch.updatedAt),
                 deleted: !!ch.deleted,
-                ...(ch.deleted ? deletedChapter : {}),
               });
               cResults.push({ id: ch.id, winner: "client" });
             } else if (ch.updatedAt > existing.updatedAt.getTime()) {
@@ -530,12 +505,11 @@ app.post(
                 .update(chapter)
                 .set({
                   syosetuId: ch.syosetuId,
-                  title: ch.title,
+                  title: ch.deleted ? "" : ch.title,
                   page: ch.page,
-                  honbun: ch.honbun ?? existing.honbun,
+                  honbun: ch.deleted ? "" : (ch.honbun ?? existing.honbun),
                   updatedAt: toMs(ch.updatedAt),
                   deleted: !!ch.deleted,
-                  ...(ch.deleted ? deletedChapter : {}),
                 })
                 .where(and(eq(chapter.userId, user.id), eq(chapter.id, ch.id)));
               cResults.push({ id: ch.id, winner: "client" });
