@@ -56,7 +56,7 @@ const POLL_MAX_MS = 15 * 60_000;
 const EDIT_DEBOUNCE_MS = 2_000;
 const EDIT_MAX_WAIT_MS = 15_000;
 let authCheckedAt: number | null = null;
-let lastSuccessfulCheckAt: number | null = null;
+let lastDownloadAt: number | null = null;
 let lastAttemptAt: number | null = null;
 let pollInterval = POLL_MIN_MS;
 let failures = 0;
@@ -103,7 +103,7 @@ export function setSyncAccount(accountId: string | null): void {
   syncAccountId = accountId;
   accountVersion++;
   authCheckedAt = accountId === null ? null : Date.now();
-  lastSuccessfulCheckAt = null;
+  lastDownloadAt = null;
   lastAttemptAt = null;
   pollInterval = POLL_MIN_MS;
   failures = 0;
@@ -495,13 +495,25 @@ export async function downloadSync(): Promise<PullResult> {
   return { ok: true, pulledSyosetu, pulledChapters, serverTime: res.data.serverTime };
 }
 
-export async function syncNow(): Promise<{ ok: boolean; result?: SyncResult; error?: string }> {
+type SyncOutcome = { ok: boolean; result?: SyncResult; error?: string };
+
+export async function syncNow(): Promise<SyncOutcome> {
+  if (syncInFlight) {
+    const version = accountVersion;
+    const outcome = await syncInFlight;
+    if (outcome.result?.downloadRequestSent !== false) return outcome;
+    if (version !== accountVersion) return { ok: false, error: "同期中にアカウントが変更されました" };
+  }
+  return runSync(false);
+}
+
+async function runSync(reuseRecentDownload: boolean): Promise<SyncOutcome> {
   if (syncInFlight) return syncInFlight;
   const version = accountVersion;
   const hadPending = hasPendingPush();
   const settingsRevision = getSettingsRecord()?.updatedAt;
   lastAttemptAt = Date.now();
-  const run = runFullSync().catch((err: unknown) => {
+  const run = syncChanges(reuseRecentDownload).catch((err: unknown) => {
     const error = err instanceof Error ? err.message : String(err);
     if (version === accountVersion) setState({ status: "error", lastError: error });
     return { ok: false as const, error };
@@ -511,7 +523,7 @@ export async function syncNow(): Promise<{ ok: boolean; result?: SyncResult; err
     const outcome = await run;
     if (version === accountVersion) {
       if (outcome.ok) {
-        lastSuccessfulCheckAt = Date.now();
+        if (outcome.result?.downloadRequestSent) lastDownloadAt = Date.now();
         failures = 0;
         retryAt = 0;
         const result = outcome.result;
@@ -531,9 +543,9 @@ export async function syncNow(): Promise<{ ok: boolean; result?: SyncResult; err
   }
 }
 
-let syncInFlight: Promise<{ ok: boolean; result?: SyncResult; error?: string }> | null = null;
+let syncInFlight: Promise<SyncOutcome> | null = null;
 
-async function runFullSync(): Promise<{ ok: boolean; result?: SyncResult; error?: string }> {
+async function syncChanges(reuseRecentDownload: boolean): Promise<SyncOutcome> {
   const version = accountVersion;
   setState({ status: "syncing", lastError: null });
   const startedAt = Date.now();
@@ -550,9 +562,12 @@ async function runFullSync(): Promise<{ ok: boolean; result?: SyncResult; error?
     return { ok: false, error: errorMsg };
   }
 
-  const pull = await downloadSync();
+  const pushed = push.uploadRequestSent || push.deleteRequestsSent > 0;
+  const pull = reuseRecentDownload && pushed && hasRecentDownload(Date.now())
+    ? null
+    : await downloadSync();
   if (version !== accountVersion) return { ok: false, error: "同期中にアカウントが変更されました" };
-  if (!pull.ok) {
+  if (pull && !pull.ok) {
     const errorMsg = pull.error ?? "pullに失敗しました";
     setState({ status: "error", lastError: errorMsg });
     return { ok: false, error: errorMsg };
@@ -561,11 +576,11 @@ async function runFullSync(): Promise<{ ok: boolean; result?: SyncResult; error?
   const result: SyncResult = {
     uploadRequestSent: push.uploadRequestSent,
     deleteRequestsSent: push.deleteRequestsSent,
-    downloadRequestSent: true,
+    downloadRequestSent: pull !== null,
     pushedSyosetu: push.pushedSyosetu,
     pushedChapters: push.pushedChapters,
-    pulledSyosetu: pull.pulledSyosetu,
-    pulledChapters: pull.pulledChapters,
+    pulledSyosetu: pull?.pulledSyosetu ?? 0,
+    pulledChapters: pull?.pulledChapters ?? 0,
     serverWinsSyosetu: push.serverWinsSyosetu,
     serverWinsChapters: push.serverWinsChapters,
     clientWinsSyosetu: push.pushedSyosetu,
@@ -589,12 +604,16 @@ export async function autoSyncOnNavigate(): Promise<void> {
   if (syncAccountId !== null) await autoSyncNow();
 }
 
+function hasRecentDownload(now: number): boolean {
+  return lastDownloadAt !== null && now - lastDownloadAt < REMOTE_FRESH_MS;
+}
+
 async function syncIfNeeded(): Promise<void> {
   if (syncAccountId === null || cannotAutoSync()) return;
   const now = Date.now();
   if (now < retryAt || (lastAttemptAt !== null && now - lastAttemptAt < MIN_SYNC_GAP_MS)) return;
-  if (!hasPendingPush() && lastSuccessfulCheckAt !== null && now - lastSuccessfulCheckAt < REMOTE_FRESH_MS) return;
-  await syncNow();
+  if (!hasPendingPush() && hasRecentDownload(now)) return;
+  await runSync(true);
 }
 
 let autoSyncInFlight: Promise<void> | null = null;
@@ -650,7 +669,7 @@ export function startAutoSync(): () => void {
     } else if (hasPendingPush()) {
       dueAt = dirtyDueAt ?? now + EDIT_DEBOUNCE_MS;
     } else {
-      dueAt = lastSuccessfulCheckAt === null ? now : lastSuccessfulCheckAt + pollInterval;
+      dueAt = lastDownloadAt === null ? now : lastDownloadAt + pollInterval;
     }
     dueAt = Math.max(dueAt, retryAt, (lastAttemptAt ?? -MIN_SYNC_GAP_MS) + MIN_SYNC_GAP_MS);
     timer = setTimeout(() => {

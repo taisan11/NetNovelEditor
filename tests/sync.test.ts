@@ -603,13 +603,18 @@ test("automatic sync batches saved edits and settings into the latest upload", a
     await clock.advance(1_999);
     expect(fetch).toHaveBeenCalledTimes(1);
     await clock.advance(1);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/sync/snapshot", "/api/sync/push"]);
     const body = JSON.parse(String(fetch.mock.calls[1]?.[1]?.body));
     expect(body.chapters[0].honbun).toBe("latest");
     expect(body.syosetu[0].plot).toBe("latest plot");
     expect(body.settings.values.theme).toBe("dark");
     expect(storage.pendingPushCount()).toBe(0);
-    expect(clock.nextDelay()).toBe(90_000);
+    expect(clock.nextDelay()).toBe(82_000);
+    expect(getSyncState().lastResult?.downloadRequestSent).toBe(false);
+    await clock.advance(82_000);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/sync/snapshot", "/api/sync/push", "/api/sync/snapshot",
+    ]);
   } finally {
     stop();
     clock.restore();
@@ -632,7 +637,7 @@ test("continuous saves cannot postpone uploading indefinitely", async () => {
     await clock.advance(999);
     expect(fetch).toHaveBeenCalledTimes(1);
     await clock.advance(1);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body)).chapters[0].honbun).toBe("14");
   } finally {
     stop();
@@ -655,7 +660,7 @@ test("quiet polling backs off to fifteen minutes and resets after local changes"
     storage.saveChapter({ ...chapter, honbun: "changed" });
     await clock.advance(5_000);
     expect(storage.pendingPushCount()).toBe(0);
-    expect(clock.nextDelay()).toBe(90_000);
+    expect(clock.nextDelay()).toBe(85_000);
   } finally {
     stop();
     clock.restore();
@@ -860,9 +865,41 @@ test("manual synchronization clears the old batch deadline before a later edit",
     await clock.advance(1_999);
     expect(fetch).toHaveBeenCalledTimes(3);
     await clock.advance(1);
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(fetch).toHaveBeenCalledTimes(4);
   } finally {
     stop();
+    clock.restore();
+  }
+});
+
+test("manual sync downloads after an in-flight upload-only automatic sync", async () => {
+  const clock = createSyncClock();
+  const { chapter } = seedRecords();
+  setSyncAccount("account");
+  let finishUpload!: () => void;
+  const upload = new Promise<void>((resolve) => { finishUpload = resolve; });
+  const calls: string[] = [];
+  globalThis.fetch = mock(async (input, init) => {
+    calls.push(String(input));
+    if (init?.method === "POST") {
+      await upload;
+      return Response.json({ results: { syosetu: [], chapters: [{ id: chapter.id, winner: "client" }] } });
+    }
+    return Response.json({ serverTime: Date.now(), syosetu: [], chapters: [] });
+  }) as typeof fetch;
+  try {
+    await autoSyncNow();
+    await clock.advance(5_000);
+    storage.saveChapter({ ...chapter, honbun: "edit" });
+    const auto = autoSyncNow();
+    await clock.settle();
+    const manual = syncNow();
+    finishUpload();
+    await auto;
+    expect(await manual).toMatchObject({ ok: true, result: { downloadRequestSent: true } });
+    expect(calls).toEqual(["/api/sync/snapshot", "/api/sync/push", "/api/sync/snapshot"]);
+  } finally {
+    finishUpload();
     clock.restore();
   }
 });
