@@ -189,3 +189,49 @@ test("re-registering after account deletion uploads existing local works, chapte
     setSyncAccount(null);
   }
 });
+
+test("resetting sync metadata preserves newer work and chapter edits saved in another tab", () => {
+  const persisted = resetStorage();
+  const { work, chapter } = seedRecords();
+  const chapterKey = `${work.title}_chapter_${chapter.page}`;
+  const editedWork = { ...work, plot: "newer plot", updatedAt: work.updatedAt + 1 };
+  const editedChapter = { ...chapter, honbun: "newer manuscript", updatedAt: chapter.updatedAt + 1 };
+  persisted.setItem(work.title, JSON.stringify(editedWork));
+  persisted.setItem(chapterKey, JSON.stringify(editedChapter));
+  expect(getSyosetuById(work.id)).toEqual(work);
+  expect(getChapterById(chapter.id)).toEqual(chapter);
+
+  resetLocalSyncMetadata("writer");
+
+  const pendingWork = { ...editedWork, dirty: true };
+  const pendingChapter = { ...editedChapter, dirty: true };
+  expect(JSON.parse(persisted.getItem(work.title)!)).toEqual(pendingWork);
+  expect(JSON.parse(persisted.getItem(chapterKey)!)).toEqual(pendingChapter);
+  expect(getSyosetuById(work.id)).toEqual(pendingWork);
+  expect(getChapterById(chapter.id)).toEqual(pendingChapter);
+});
+
+test("resetting sync metadata does not recreate records removed in another tab", () => {
+  const persisted = resetStorage();
+  const { work, chapter } = seedRecords();
+  persisted.clear();
+
+  resetLocalSyncMetadata("writer");
+
+  expect(persisted.length).toBe(0);
+  expect(getSyosetuById(work.id)).toBeNull();
+  expect(getChapterById(chapter.id)).toBeNull();
+});
+
+test("a failed sync metadata write does not replace the latest persisted manuscript", () => {
+  const persisted = resetStorage();
+  const { work } = seedRecords();
+  const editedWork = { ...work, plot: "newer plot", updatedAt: work.updatedAt + 1 };
+  persisted.setItem(work.title, JSON.stringify(editedWork));
+  persisted.failWrite = (key) => key === work.title;
+
+  expect(() => resetLocalSyncMetadata("writer")).toThrow("Storage full");
+
+  expect(JSON.parse(persisted.getItem(work.title)!)).toEqual(editedWork);
+  expect(getSyosetuById(work.id)).toEqual(editedWork);
+});
