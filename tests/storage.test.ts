@@ -327,7 +327,10 @@ test("work deletion marks only its own chapters pending", () => {
 test("an offline work deletion stores only retry metadata and permits a new work with the same title", () => {
   const { work, chapter } = seedRecords();
   storage.deleteSyosetu(work.title);
-  expect(Array.from({ length: localStorage.length }, (_, i) => JSON.parse(localStorage.getItem(localStorage.key(i)!)!)))
+  expect(Array.from({ length: localStorage.length }, (_, i) => {
+    const key = localStorage.key(i)!;
+    return { ...JSON.parse(localStorage.getItem(key)!), id: key.slice(2) };
+  }))
     .toEqual([
       { id: work.id, updatedAt: expect.any(Number), dirty: true, deleted: true },
       { id: chapter.id, syosetuId: work.id, updatedAt: expect.any(Number), dirty: true, deleted: true },
@@ -352,4 +355,32 @@ test("storage initialization scrubs legacy dirty tombstones and removes clean on
   expect(localStorage.getItem(work.title)).toBeNull();
   expect(localStorage.getItem("work_chapter_1")).toBeNull();
   expect(localStorage.getItem("clean")).toBeNull();
+});
+
+function fillStorageQuota(memory: ReturnType<typeof resetStorage>): void {
+  const usage = () => Array.from({ length: memory.length }, (_, i) => memory.key(i)!)
+    .reduce((total, key) => total + key.length + memory.getItem(key)!.length, 0);
+  const limit = usage();
+  memory.failWrite = (key, value) =>
+    usage() + key.length + value.length -
+      (memory.getItem(key) === null ? 0 : key.length + memory.getItem(key)!.length) > limit;
+}
+
+test("a full storage quota still allows a small chapter to be deleted and queued", async () => {
+  const { work, chapter } = seedRecords();
+  fillStorageQuota(localStorage as ReturnType<typeof resetStorage>);
+  storage.deleteChapter(work.title, chapter.page);
+  expect(localStorage.getItem("work_chapter_1")).toBeNull();
+  const reloaded = await import("../src/storage?quota-chapter-delete");
+  expect(reloaded.listDirtyChapters()).toEqual([expect.objectContaining({ id: chapter.id, deleted: true })]);
+});
+
+test("a full storage quota still allows legacy tombstones to be scrubbed on startup", async () => {
+  const { work } = seedRecords();
+  localStorage.setItem(work.title, JSON.stringify({ ...work, deleted: true, dirty: true }));
+  fillStorageQuota(localStorage as ReturnType<typeof resetStorage>);
+  const reloaded = await import("../src/storage?quota-legacy-delete");
+  expect(reloaded.listDirtySyosetu()).toEqual([expect.objectContaining({ id: work.id, deleted: true })]);
+  expect(localStorage.getItem(work.title)).toBeNull();
+  expect(localStorage.getItem("work_chapter_1")).toBeNull();
 });

@@ -119,8 +119,8 @@ function createIndex(): IndexState {
 let index: IndexState = createIndex();
 let initStarted = false;
 const IMPORT_JOURNAL_KEY = "netnoveleditor_import_journal_v1";
-// Stay outside the legacy title and title-plus-page key space.
-const DELETION_PREFIX = "netnoveleditor_deletion:".padEnd(MAX_TITLE + 40, ":");
+const WORK_DELETION_PREFIX = "\0w";
+const CHAPTER_DELETION_PREFIX = "\0c";
 
 type Deletion = {
   id: string;
@@ -131,7 +131,11 @@ type Deletion = {
 };
 
 function deletionKey(record: { id: string; syosetuId?: string }): string {
-  return DELETION_PREFIX + (record.syosetuId === undefined ? "work:" : "chapter:") + record.id;
+  return (record.syosetuId === undefined ? WORK_DELETION_PREFIX : CHAPTER_DELETION_PREFIX) + record.id;
+}
+
+function isDeletionKey(key: string): boolean {
+  return key.startsWith(WORK_DELETION_PREFIX) || key.startsWith(CHAPTER_DELETION_PREFIX);
 }
 
 function isDeletion(value: unknown): value is Deletion {
@@ -191,8 +195,8 @@ function rebuildFromStorage(): void {
       continue;
     }
     if ((record.dirty && record.deleted) || parent?.dirty) {
-      const deletion = queueDeletion(record, Math.max(record.updatedAt, parent?.updatedAt ?? 0));
-      if (key !== deletionKey(deletion)) removeFromStorage(key);
+      if (key !== deletionKey(record)) removeFromStorage(key);
+      queueDeletion(record, Math.max(record.updatedAt, parent?.updatedAt ?? 0));
     } else {
       removeFromStorage(key);
     }
@@ -213,8 +217,11 @@ function* storedRecords(): Generator<{ key: string; raw: string; record: Syosetu
     } catch {
       continue;
     }
-    if (isSyosetu(parsed) || isChapter(parsed) || (isDeletion(parsed) && key === deletionKey(parsed))) {
+    if (isSyosetu(parsed) || isChapter(parsed)) {
       yield { key, raw, record: parsed };
+    } else if (isDeletionKey(key) && typeof parsed === "object" && parsed !== null) {
+      const record = { ...parsed, id: key.slice(WORK_DELETION_PREFIX.length) };
+      if (isDeletion(record) && key === deletionKey(record)) yield { key, raw, record };
     }
   }
 }
@@ -258,7 +265,7 @@ function removeFromStorage(key: string): void {
   localStorage.removeItem(key);
 }
 
-function queueDeletion(record: { id: string; syosetuId?: string }, updatedAt: number): Deletion {
+function queueDeletion(record: { id: string; syosetuId?: string }, updatedAt: number): void {
   const previous = record.syosetuId === undefined
     ? index.syosetuById.get(record.id)
     : index.chapterById.get(record.id);
@@ -269,7 +276,10 @@ function queueDeletion(record: { id: string; syosetuId?: string }, updatedAt: nu
     dirty: true,
   };
   if (record.syosetuId !== undefined) deletion.syosetuId = record.syosetuId;
-  if (typeof localStorage !== "undefined") localStorage.setItem(deletionKey(deletion), JSON.stringify(deletion));
+  if (typeof localStorage !== "undefined") {
+    const { id, ...metadata } = deletion;
+    localStorage.setItem(deletionKey(deletion), JSON.stringify(metadata));
+  }
   if (deletion.syosetuId === undefined) {
     index.syosetuById.set(deletion.id, { ...deletion, title: "", pages: 0, plot: "" });
     if (!previous?.dirty) index.dirtySyosetuCount++;
@@ -277,7 +287,6 @@ function queueDeletion(record: { id: string; syosetuId?: string }, updatedAt: nu
     if (previous?.dirty) index.dirtyChapterCount--;
     indexChapter({ ...deletion, syosetuId: deletion.syosetuId, Syosetu_title: "", title: "", page: 0, honbun: "" });
   }
-  return deletion;
 }
 
 function removeWorkRecord(s: Syosetu): void {
@@ -326,6 +335,7 @@ export function setSyosetu(
   ensureInit();
   const now = Date.now();
   const title = validateTitle(input.title, "title");
+  if (isDeletionKey(title)) throw new ValidationError("予約済みの作品名です");
   const plot = validatePlot(input.plot);
   const existing = index.syosetuByTitle.get(title);
   const id = input.id ?? existing?.id ?? newId();
@@ -412,6 +422,7 @@ export function setChapter(
   },
 ): Chapter {
   ensureInit();
+  if (isDeletionKey(input.Syosetu_title)) throw new ValidationError("予約済みの作品名です");
   const now = Date.now();
   const title = validateTitle(input.title, "title");
   const honbun = validateHonbun(input.honbun);
@@ -732,6 +743,7 @@ export function importBackup(json: string): ImportResult {
     if (
       key === SETTINGS_KEY ||
       key === IMPORT_JOURNAL_KEY ||
+      isDeletionKey(key) ||
       entries.has(key) ||
       (localStorage.getItem(key) !== null && !previousKeys.has(key))
     ) {
