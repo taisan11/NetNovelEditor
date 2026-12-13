@@ -82,7 +82,7 @@ test("cloud migration is additive, repeatable and defaults existing accounts to 
 });
 
 test.each(["/syosetu", "/push"])("%s enforces work quotas and rolls back the whole batch", async (path) => {
-  await seedWorks(10);
+  await seedWorks(PLANS.free.maxWorks);
   const body = path === "/push"
     ? { syosetu: [{ ...work("seed-0"), plot: "must roll back" }, work("extra")], chapters: [], plan: "pro" }
     : work("extra");
@@ -90,40 +90,40 @@ test.each(["/syosetu", "/push"])("%s enforces work quotas and rolls back the who
   expect(response.status).toBe(403);
   expect(await response.json()).toMatchObject({ code: "PLAN_LIMIT_EXCEEDED" });
   const data = await (await request("/snapshot")).json();
-  expect(data.syosetu).toHaveLength(10);
+  expect(data.syosetu).toHaveLength(PLANS.free.maxWorks);
   expect(data.syosetu.find((s: { id: string }) => s.id === "seed-0").plot).toBe("");
 });
 
 test("Pro is administrator-controlled and a downgrade never deletes stored works", async () => {
-  await seedWorks(10);
+  await seedWorks(PLANS.free.maxWorks);
   await setAccountPlan(client, "user", "pro");
   expect((await request("/syosetu", work("extra"))).status).toBe(200);
   await setAccountPlan(client, "user", "free");
   const data = await (await request("/snapshot")).json();
-  expect(data.plan).toMatchObject({ id: "free", usage: { works: 11 } });
-  expect(data.syosetu).toHaveLength(11);
+  expect(data.plan).toMatchObject({ id: "free", usage: { works: PLANS.free.maxWorks + 1 } });
+  expect(data.syosetu).toHaveLength(PLANS.free.maxWorks + 1);
   expect((await request("/syosetu", { ...work("extra"), title: "edit", updatedAt: 101 })).status).toBe(200);
   expect((await request("/syosetu", work("blocked"))).status).toBe(403);
   await expect(setAccountPlan(client, "missing", "pro")).rejects.toThrow("見つかりません");
 });
 
 test("simultaneous uploads cannot exceed the work limit", async () => {
-  await seedWorks(9);
+  await seedWorks(PLANS.free.maxWorks - 1);
   const responses = await Promise.all([
     request("/syosetu", work("concurrent-a")),
     request("/syosetu", work("concurrent-b")),
   ]);
   expect(responses.map((response) => response.status).sort()).toEqual([200, 403]);
-  expect((await (await request("/snapshot")).json()).plan.usage.works).toBe(10);
+  expect((await (await request("/snapshot")).json()).plan.usage.works).toBe(PLANS.free.maxWorks);
 });
 
 test("deleting cloud works frees quota and restoring them is checked", async () => {
-  await seedWorks(10);
+  await seedWorks(PLANS.free.maxWorks);
   expect((await request("/syosetu/seed-0", undefined, { method: "DELETE" })).status).toBe(200);
   expect((await request("/syosetu", work("replacement"))).status).toBe(200);
   expect((await request("/syosetu", { ...work("seed-0"), updatedAt: Date.now() + 1_000 })).status).toBe(403);
   const data = await (await request("/snapshot")).json();
-  expect(data.plan.usage.works).toBe(10);
+  expect(data.plan.usage.works).toBe(PLANS.free.maxWorks);
 });
 
 test.each(["/chapter", "/push"])("%s checks aggregate UTF-8 bytes, including chapters", async (path) => {

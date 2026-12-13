@@ -1,7 +1,7 @@
 export type PlanId = "free" | "pro";
 
 export const PLANS = {
-  free: { name: "無料", maxWorks: 10, maxStorageBytes: 10 * 1024 * 1024 },
+  free: { name: "無料", maxWorks: 20, maxStorageBytes: 5 * 1024 * 1024 },
   pro: { name: "Pro", maxWorks: 1_000, maxStorageBytes: 1024 * 1024 * 1024 },
 } satisfies Record<PlanId, { name: string; maxWorks: number; maxStorageBytes: number }>;
 
