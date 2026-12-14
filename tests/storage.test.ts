@@ -280,6 +280,9 @@ test("acknowledged chapter deletion clears its indexes and allows a new first pa
   const tombstone = storage.listDirtyChapters()[0]!;
   expect(storage.isCurrentRecord(tombstone)).toBe(true);
   expect(storage.getChapter(work.title, chapter.page)).toBeNull();
+  expect(JSON.parse(localStorage.getItem("work_chapter_1")!)).toMatchObject({
+    id: chapter.id, deleted: true, title: "", honbun: "",
+  });
   expect(storage.listChapters(work.title)).toEqual([]);
   expect(storage.nextChapterPage(work.title)).toBe(2);
   storage.removeAcknowledgedTombstones([], [tombstone]);
@@ -317,6 +320,12 @@ test("work deletion marks only its own chapters pending", () => {
   });
   storage.markChapterClean(otherChapter.id);
   storage.deleteSyosetu(work.title);
+  expect(JSON.parse(localStorage.getItem(work.title)!)).toMatchObject({
+    id: work.id, deleted: true, title: "", plot: "",
+  });
+  expect(JSON.parse(localStorage.getItem("work_chapter_1")!)).toMatchObject({
+    id: chapter.id, deleted: true, title: "", honbun: "",
+  });
   expect(storage.listDirtyChapters().map((c) => c.id)).toEqual([chapter.id]);
   expect(storage.listChapters(other.title)).toEqual([storage.getChapterById(otherChapter.id)!]);
   expect(storage.getSyosetuById(other.id)?.deleted).toBe(false);

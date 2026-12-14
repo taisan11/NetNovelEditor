@@ -140,7 +140,7 @@ app.delete("/chapter/:id", async (c) => {
   const deletedAt = Date.now();
   await db
     .update(chapter)
-    .set({ deleted: true, updatedAt: toMs(deletedAt) })
+    .set({ deleted: true, title: "", honbun: "", updatedAt: toMs(deletedAt) })
     .where(and(eq(chapter.userId, user.id), eq(chapter.id, id)));
 
   return c.json({ ok: true, deleted: true, updatedAt: deletedAt });
@@ -162,11 +162,11 @@ app.delete("/syosetu/:id", async (c) => {
   await db.transaction(async (tx) => {
     await tx
       .update(chapter)
-      .set({ deleted: true, updatedAt: toMs(deletedAt) })
+      .set({ deleted: true, title: "", honbun: "", updatedAt: toMs(deletedAt) })
       .where(and(eq(chapter.userId, user.id), eq(chapter.syosetuId, id)));
     await tx
       .update(syosetu)
-      .set({ deleted: true, updatedAt: toMs(deletedAt) })
+      .set({ deleted: true, title: "", plot: "", updatedAt: toMs(deletedAt) })
       .where(and(eq(syosetu.userId, user.id), eq(syosetu.id, id)));
   });
 
@@ -184,9 +184,9 @@ app.post(
     const body = (await c.req.json().catch(() => null)) as SyosetuPayload | null;
     if (!body) return c.json(jsonError("リクエストボディが不正です"), 400);
     if (typeof body.id !== "string" || !body.id) return c.json(jsonError("id は必須です"), 400);
-    if (typeof body.title !== "string" || !body.title)
+    if (!body.deleted && (typeof body.title !== "string" || !body.title))
       return c.json(jsonError("title は必須です"), 400);
-    if (body.title.length > MAX_TITLE_LENGTH)
+    if (typeof body.title === "string" && body.title.length > MAX_TITLE_LENGTH)
       return c.json(jsonError(`title は ${MAX_TITLE_LENGTH} 文字以内で指定してください`), 400);
     if (typeof body.plot === "string" && body.plot.length > MAX_PLOT_LENGTH)
       return c.json(jsonError(`plot は ${MAX_PLOT_LENGTH} 文字以内で指定してください`), 400);
@@ -208,9 +208,9 @@ app.post(
         await db.insert(syosetu).values({
           id: body.id,
           userId: user.id,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           pages: body.pages ?? 0,
-          plot: body.plot ?? "",
+          plot: body.deleted ? "" : (body.plot ?? ""),
           createdAt: toMs(body.createdAt ?? now),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
@@ -231,9 +231,9 @@ app.post(
       await db
         .update(syosetu)
         .set({
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           pages: body.pages ?? row.pages,
-          plot: body.plot ?? row.plot,
+          plot: body.deleted ? "" : (body.plot ?? row.plot),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
         })
@@ -257,9 +257,9 @@ app.post(
     if (typeof body.id !== "string" || !body.id) return c.json(jsonError("id は必須です"), 400);
     if (typeof body.syosetuId !== "string" || !body.syosetuId)
       return c.json(jsonError("syosetuId は必須です"), 400);
-    if (typeof body.title !== "string" || !body.title)
+    if (!body.deleted && (typeof body.title !== "string" || !body.title))
       return c.json(jsonError("title は必須です"), 400);
-    if (body.title.length > MAX_TITLE_LENGTH)
+    if (typeof body.title === "string" && body.title.length > MAX_TITLE_LENGTH)
       return c.json(jsonError(`title は ${MAX_TITLE_LENGTH} 文字以内で指定してください`), 400);
     if (typeof body.honbun === "string" && body.honbun.length > MAX_HONBUN_LENGTH)
       return c.json(jsonError(`honbun は ${MAX_HONBUN_LENGTH} 文字以内で指定してください`), 400);
@@ -291,9 +291,9 @@ app.post(
           id: body.id,
           syosetuId: body.syosetuId,
           userId: user.id,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           page: body.page,
-          honbun: body.honbun ?? "",
+          honbun: body.deleted ? "" : (body.honbun ?? ""),
           createdAt: toMs(body.createdAt ?? now),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
@@ -311,7 +311,7 @@ app.post(
         });
       }
 
-      if (body.honbun === "" && row.honbun !== "" && body.allowEmptyHonbun !== true) {
+      if (!body.deleted && body.honbun === "" && row.honbun !== "" && body.allowEmptyHonbun !== true) {
         return c.json({
           ok: true,
           winner: "server",
@@ -324,9 +324,9 @@ app.post(
         .update(chapter)
         .set({
           syosetuId: body.syosetuId,
-          title: body.title,
+          title: body.deleted ? "" : body.title,
           page: body.page,
-          honbun: body.honbun ?? row.honbun,
+          honbun: body.deleted ? "" : (body.honbun ?? row.honbun),
           updatedAt: toMs(clientUpdated),
           deleted: !!body.deleted,
         })
@@ -420,9 +420,9 @@ app.post(
           await tx.insert(syosetu).values({
             id: s.id,
             userId: user.id,
-            title: s.title,
+            title: s.deleted ? "" : s.title,
             pages: s.pages ?? 0,
-            plot: s.plot ?? "",
+            plot: s.deleted ? "" : (s.plot ?? ""),
             createdAt: toMs(s.createdAt ?? s.updatedAt),
             updatedAt: toMs(s.updatedAt),
             deleted: !!s.deleted,
@@ -432,9 +432,9 @@ app.post(
           await tx
             .update(syosetu)
             .set({
-              title: s.title,
+              title: s.deleted ? "" : s.title,
               pages: s.pages ?? existing.pages,
-              plot: s.plot ?? existing.plot,
+              plot: s.deleted ? "" : (s.plot ?? existing.plot),
               updatedAt: toMs(s.updatedAt),
               deleted: !!s.deleted,
             })
@@ -484,16 +484,16 @@ app.post(
                 id: ch.id,
                 syosetuId: ch.syosetuId,
                 userId: user.id,
-                title: ch.title,
+                title: ch.deleted ? "" : ch.title,
                 page: ch.page,
-                honbun: ch.honbun ?? "",
+                honbun: ch.deleted ? "" : (ch.honbun ?? ""),
                 createdAt: toMs(ch.createdAt ?? ch.updatedAt),
                 updatedAt: toMs(ch.updatedAt),
                 deleted: !!ch.deleted,
               });
               cResults.push({ id: ch.id, winner: "client" });
             } else if (ch.updatedAt > existing.updatedAt.getTime()) {
-              if (ch.honbun === "" && existing.honbun !== "" && ch.allowEmptyHonbun !== true) {
+              if (!ch.deleted && ch.honbun === "" && existing.honbun !== "" && ch.allowEmptyHonbun !== true) {
                 cResults.push({
                   id: ch.id,
                   winner: "server",
@@ -505,9 +505,9 @@ app.post(
                 .update(chapter)
                 .set({
                   syosetuId: ch.syosetuId,
-                  title: ch.title,
+                  title: ch.deleted ? "" : ch.title,
                   page: ch.page,
-                  honbun: ch.honbun ?? existing.honbun,
+                  honbun: ch.deleted ? "" : (ch.honbun ?? existing.honbun),
                   updatedAt: toMs(ch.updatedAt),
                   deleted: !!ch.deleted,
                 })
