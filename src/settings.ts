@@ -70,6 +70,10 @@ export function getPendingSettings(accountId: string | null): SettingsRecord | n
   return record && record.updatedAt !== ack ? record : null;
 }
 
+export function clearSettingsSyncAcknowledgment(accountId: string): void {
+  localStorage.removeItem(ACK_KEY + encodeURIComponent(accountId));
+}
+
 function saveRecord(record: SettingsRecord): void {
   const values = { ...record.values, fontSize: Math.max(16, record.values.fontSize) };
   // Keep the existing flat format readable by older clients. Revision and values

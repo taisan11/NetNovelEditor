@@ -6,6 +6,7 @@ import {
   isCurrentRecord,
   markSyosetuClean,
   markChapterClean,
+  markLocalContentUnsynced,
   setSyosetu,
   setChapter,
   removeAcknowledgedTombstones,
@@ -13,7 +14,7 @@ import {
   type Syosetu,
   type Chapter,
 } from "./storage";
-import { acceptSettings, getPendingSettings, getSettingsRecord, type SettingsRecord } from "./settings";
+import { acceptSettings, clearSettingsSyncAcknowledgment, getPendingSettings, getSettingsRecord, type SettingsRecord } from "./settings";
 import { subscribeLocalChanges } from "./localChanges";
 import type { PlanInfo } from "../shared/plans";
 
@@ -69,8 +70,8 @@ function reschedule(): void {
   for (const listener of scheduleListeners) listener();
 }
 
-function lastSyncStorageKey(): string {
-  return `${LAST_SYNC_KEY}_${encodeURIComponent(syncAccountId ?? "anonymous")}`;
+function lastSyncStorageKey(accountId = syncAccountId): string {
+  return `${LAST_SYNC_KEY}_${encodeURIComponent(accountId ?? "anonymous")}`;
 }
 
 function loadLastSyncAt(): number | null {
@@ -112,6 +113,13 @@ export function setSyncAccount(accountId: string | null): void {
   setState({ status: "idle", lastSyncAt: accountId ? loadLastSyncAt() : null, lastError: null, lastResult: null, plan: null });
   recomputePending();
   reschedule();
+}
+
+export function resetLocalSyncMetadata(accountId: string): void {
+  if (typeof localStorage === "undefined") return;
+  localStorage.removeItem(lastSyncStorageKey(accountId));
+  clearSettingsSyncAcknowledgment(accountId);
+  markLocalContentUnsynced();
 }
 
 function emit(): void {

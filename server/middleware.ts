@@ -1,6 +1,9 @@
 import { createMiddleware } from "hono/factory";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { eq } from "drizzle-orm";
 import { verifySessionToken, AUTH_COOKIE } from "./auth";
+import { makeDb } from "./db";
+import { users } from "./schema";
 
 export interface SessionUser {
   id: string;
@@ -47,6 +50,23 @@ export const session = createMiddleware<{
     deleteCookie(c, AUTH_COOKIE, { path: "/" });
   });
 
+  await next();
+});
+
+export const validateSessionUser = createMiddleware<{
+  Bindings: { TURSO_URL: string; TURSO_TOKEN: string };
+  Variables: SessionContext;
+}>(async (c, next) => {
+  const user = c.get("user");
+  if (user) {
+    try {
+      const db = makeDb(c.env.TURSO_URL, c.env.TURSO_TOKEN);
+      const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.id, user.id));
+      if (!existing) c.set("user", null);
+    } catch {
+      return c.json({ error: "ログイン状態を確認できませんでした" }, 500);
+    }
+  }
   await next();
 });
 

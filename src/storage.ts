@@ -155,6 +155,10 @@ function recoverPendingImport(): void {
 
 function rebuildFromStorage(): void {
   recoverPendingImport();
+  reindexStoredRecords();
+}
+
+function reindexStoredRecords(): void {
   index = createIndex();
   for (const { key, record } of storedRecords()) {
     if (isSyosetu(record) && record.deleted && record.title === "") record.title = key;
@@ -495,6 +499,19 @@ export function markChapterClean(id: string): void {
   const clean: Chapter = { ...c, dirty: false, honbunClearRequested: false };
   indexChapter(clean);
   writeChapter(clean);
+}
+
+export function markLocalContentUnsynced(): void {
+  ensureInit();
+  try {
+    for (const { key, record } of storedRecords()) {
+      if (record.deleted || record.dirty) continue;
+      localStorage.setItem(key, JSON.stringify({ ...record, dirty: true }));
+    }
+  } finally {
+    reindexStoredRecords();
+    notifyLocalChange();
+  }
 }
 
 export function removeAcknowledgedTombstones(works: Syosetu[], chapters: Chapter[]): void {
