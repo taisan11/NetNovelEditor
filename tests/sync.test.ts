@@ -478,15 +478,15 @@ test.each([
     globalThis.fetch = mock(async () =>
       Response.json({
         serverTime: 200,
-        syosetu: [{ ...work, createdAt: 1, updatedAt, deleted, plot: "server" }],
-        chapters: [{ ...chapter, createdAt: 1, updatedAt, deleted, honbun: "server" }],
+        syosetu: [{ ...work, createdAt: 1, updatedAt, deleted, title: deleted ? "" : work.title, plot: "server" }],
+        chapters: [{ ...chapter, createdAt: 1, updatedAt, deleted, title: deleted ? "" : chapter.title, honbun: "server" }],
       }),
     ) as typeof fetch;
     const result = await downloadSync();
     expect(result.pulledSyosetu).toBe(applied ? 1 : 0);
     expect(result.pulledChapters).toBe(applied ? 1 : 0);
-    expect(storage.listAllSyosetuIncludingDirty()[0]?.plot).toBe(applied ? "server" : work.plot);
-    expect(storage.listAllChapters()[0]?.honbun).toBe(applied ? "server" : chapter.honbun);
+    expect(storage.listAllSyosetuIncludingDirty()[0]?.plot).toBe(applied ? (deleted ? "" : "server") : work.plot);
+    expect(storage.listAllChapters()[0]?.honbun).toBe(applied ? (deleted ? "" : "server") : chapter.honbun);
     expect(storage.pendingPushCount()).toBe(dirty ? 2 : 0);
   },
 );

@@ -160,7 +160,10 @@ function rebuildFromStorage(): void {
 
 function reindexStoredRecords(): void {
   index = createIndex();
-  for (const { record } of storedRecords()) indexRawRecord(record);
+  for (const { key, record } of storedRecords()) {
+    if (isSyosetu(record) && record.deleted && record.title === "") record.title = key;
+    indexRawRecord(record);
+  }
 }
 
 function* storedRecords(): Generator<{ key: string; raw: string; record: Syosetu | Chapter }> {
@@ -207,7 +210,7 @@ function chapterStorageKey(c: Pick<Chapter, "Syosetu_title" | "page">): string {
 
 function writeSyosetu(s: Syosetu): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(s.title, JSON.stringify(s));
+  localStorage.setItem(s.title, JSON.stringify(s.deleted ? { ...s, title: "" } : s));
 }
 
 function writeChapter(c: Chapter): void {
@@ -229,8 +232,10 @@ export function setSyosetu(
 ): Syosetu {
   ensureInit();
   const now = Date.now();
-  const title = validateTitle(input.title, "title");
-  const plot = validatePlot(input.plot);
+  // A deleted work still uses its existing title key until sync acknowledges it.
+  const local = input.deleted && input.id ? index.syosetuById.get(input.id) : undefined;
+  const title = local?.title ?? validateTitle(input.title, "title");
+  const plot = input.deleted ? "" : validatePlot(input.plot);
   const existing = index.syosetuByTitle.get(title);
   const id = input.id ?? existing?.id ?? newId();
   const prevDirty = existing?.dirty;
@@ -315,8 +320,8 @@ export function setChapter(
 ): Chapter {
   ensureInit();
   const now = Date.now();
-  const title = validateTitle(input.title, "title");
-  const honbun = validateHonbun(input.honbun);
+  const title = input.deleted ? "" : validateTitle(input.title, "title");
+  const honbun = input.deleted ? "" : validateHonbun(input.honbun);
   const existing =
     (input.id ? index.chapterById.get(input.id) : null) ??
     findChapterBySyosetuAndPage(input.Syosetu_title, input.page);

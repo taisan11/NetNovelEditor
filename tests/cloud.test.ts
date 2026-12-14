@@ -126,6 +126,24 @@ test("deleting cloud works frees quota and restoring them is checked", async () 
   expect(data.plan.usage.works).toBe(PLANS.free.maxWorks);
 });
 
+test.each(["DELETE", "single POST", "push"])("%s blanks cloud tombstone content", async (method) => {
+  await request("/syosetu", { ...work("work"), plot: "plot" });
+  await request("/chapter", chapter("chapter"));
+  const s = { ...work("work"), plot: "plot", updatedAt: 101, deleted: true };
+  const c = { ...chapter("chapter"), honbun: "", updatedAt: 101, deleted: true };
+  if (method === "DELETE") {
+    expect((await request("/syosetu/work", undefined, { method })).status).toBe(200);
+  } else if (method === "single POST") {
+    expect((await request("/chapter", c)).status).toBe(200);
+    expect((await request("/syosetu", s)).status).toBe(200);
+  } else {
+    expect((await request("/push", { syosetu: [s], chapters: [c] })).status).toBe(200);
+  }
+  const data = await (await request("/snapshot")).json();
+  expect(data.syosetu[0]).toMatchObject({ id: "work", title: "", plot: "", deleted: true });
+  expect(data.chapters[0]).toMatchObject({ id: "chapter", title: "", honbun: "", deleted: true });
+});
+
 test.each(["/chapter", "/push"])("%s checks aggregate UTF-8 bytes, including chapters", async (path) => {
   await request("/syosetu", work("work"));
   await client.execute({
