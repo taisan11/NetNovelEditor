@@ -256,8 +256,7 @@ export default function SettingsPage() {
       </nav>
       <h1>設定</h1>
 
-      <h2>表示</h2>
-      <p class="muted">表示・テーマの設定は端末に保存され、ログイン中は作品と一緒にクラウドへ同期されます。</p>
+      <h2>表示設定</h2>
       <div class="setting-row">
         <label for="font-size-input">
           フォントサイズ: <strong>{fontSize()}px</strong>
@@ -334,7 +333,6 @@ export default function SettingsPage() {
       <h2>クラウド同期</h2>
       <p class="muted">
         Googleアカウントで登録・ログインすると、作品をクラウドにバックアップして複数端末で同期できます。
-        初回ログイン時に会員登録が完了します。パスワードの設定は不要です。
       </p>
       <Show
         when={cloudUser()}
@@ -355,9 +353,6 @@ export default function SettingsPage() {
                     : "Googleで登録・ログイン"}
               </button>
             </div>
-            <p class="muted">
-              この端末の作品はログイン後に自動同期されます。共有端末ではご注意ください。
-            </p>
           </div>
         }
       >
@@ -408,14 +403,12 @@ export default function SettingsPage() {
           {formatStorageBytes(syncState().plan!.usage.storageBytes)} / {formatStorageBytes(PLANS[syncState().plan!.id].maxStorageBytes)}
         </p>
       </Show>
-      <p class="muted">プラン変更は管理者にお問い合わせください。決済機能はありません。上限はクラウド上の作品数と、タイトル・プロット・本文のUTF-8容量に適用されます。端末内の編集・バックアップや設定同期はどちらのプランでも利用できます。</p>
+      <p class="muted">プラン変更は管理者にお問い合わせください。決済機能はありません。端末内の編集・バックアップや設定同期はどちらのプランでも利用できます。</p>
 
       <h2>手動同期</h2>
       <p class="muted">
-        保存した変更は約2秒まとめて自動送信します。画面移動・復帰時は直近の同期を再利用し、
-        表示中の定期確認は変更がなければ90秒〜15分に間隔を延ばします。通信失敗時は間隔を空けて再試行します。
-        直近に受信済みの場合、自動同期では送信だけを行うことがあります。ここから手動で送受信できます。
-        同じ作品を複数の端末やタブで同時に編集しないでください。
+        同期がうまくいかな場合は手動同期を実施してください。
+        また、複数端末で同時に編集しますと、同期がうまくいかない場合がありますので、ご注意ください。
       </p>
       <div class="sync-panel">
         <p>
@@ -452,8 +445,7 @@ export default function SettingsPage() {
 
       <h2>バックアップ&インポート</h2>
       <p class="muted">
-        作品データを単一のJSONファイルにバックアップ・復元します。インポートを行うと現在のすべての作品が上書きされるのでご注意ください。
-        復元した作品は新しい変更としてクラウドにも送信されます。クラウドだけにある作品は同期時に追加されます。
+        インポートを行うと現在のすべての作品が上書きされるのでご注意ください。
       </p>
       <div class="backup-actions">
         <button type="button" onClick={handleBackup}>
