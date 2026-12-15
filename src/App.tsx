@@ -72,7 +72,6 @@ export default function App() {
     <main class="container">
       <Show when={syncState().status === "syncing"}>
         <div class="sync-indicator" role="status" aria-live="polite">
-          <span class="sync-spinner" aria-hidden="true" />
           クラウドと同期中…
         </div>
       </Show>
