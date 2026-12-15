@@ -58,6 +58,8 @@ const EDIT_DEBOUNCE_MS = 2_000;
 const EDIT_MAX_WAIT_MS = 15_000;
 let authCheckedAt: number | null = null;
 let lastDownloadAt: number | null = null;
+let snapshotEtag: string | null = null;
+let knownServerWorkIds: Set<string> | null = null;
 let lastAttemptAt: number | null = null;
 let pollInterval = POLL_MIN_MS;
 let failures = 0;
@@ -105,6 +107,8 @@ export function setSyncAccount(accountId: string | null): void {
   accountVersion++;
   authCheckedAt = accountId === null ? null : Date.now();
   lastDownloadAt = null;
+  snapshotEtag = null;
+  knownServerWorkIds = null;
   lastAttemptAt = null;
   pollInterval = POLL_MIN_MS;
   failures = 0;
@@ -117,6 +121,8 @@ export function setSyncAccount(accountId: string | null): void {
 
 export function resetLocalSyncMetadata(accountId: string): void {
   if (typeof localStorage === "undefined") return;
+  snapshotEtag = null;
+  knownServerWorkIds = null;
   localStorage.removeItem(lastSyncStorageKey(accountId));
   clearSettingsSyncAcknowledgment(accountId);
   markLocalContentUnsynced();
@@ -176,6 +182,48 @@ async function fetchJson<T>(
     }
     const data = (await res.json()) as T;
     return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+type SnapshotFetchResult =
+  | { ok: true; notModified: false; data: SnapshotResponse }
+  | { ok: true; notModified: true; serverTime: number }
+  | { ok: false; status: number; error: string };
+
+async function fetchSnapshot(): Promise<SnapshotFetchResult> {
+  try {
+    const headers: Record<string, string> = {};
+    if (snapshotEtag) headers["If-None-Match"] = snapshotEtag;
+    const res = await fetch("/api/sync/snapshot", { credentials: "include", headers });
+    if (res.status === 304) {
+      const etag = res.headers.get("ETag");
+      if (etag) snapshotEtag = etag;
+      const headerTime = Number(res.headers.get("X-Server-Time"));
+      return {
+        ok: true,
+        notModified: true,
+        serverTime: Number.isFinite(headerTime) && headerTime >= 0 ? headerTime : Date.now(),
+      };
+    }
+    if (!res.ok) {
+      if (res.status === 401) authCheckedAt = null;
+      let msg = `HTTP ${res.status}`;
+      try {
+        const data = (await res.json()) as { error?: string };
+        if (data?.error) msg = data.error;
+      } catch {}
+      return { ok: false, status: res.status, error: msg };
+    }
+    const etag = res.headers.get("ETag");
+    snapshotEtag = etag;
+    const data = (await res.json()) as SnapshotResponse;
+    return { ok: true, notModified: false, data };
   } catch (err) {
     return {
       ok: false,
@@ -278,6 +326,25 @@ export async function uploadSync(): Promise<PushDirtyResult> {
   const deletedC = dirtyC.filter((c) => c.deleted);
   const liveS = dirtyS.filter((s) => !s.deleted);
   const liveC = dirtyC.filter((c) => !c.deleted);
+  // A dirty chapter may belong to a clean work that this account has never
+  // received yet (for example after switching accounts or restoring local
+  // data). Send that parent too, otherwise the server skips the orphaned
+  // chapter without a result and the client retries it forever.
+  const worksToSend = [...liveS];
+  const workIdsToSend = new Set(worksToSend.map((s) => s.id));
+  if (liveC.length > 0) {
+    const localWorks = new Map(
+      listAllSyosetuIncludingDirty().filter((s) => !s.deleted).map((s) => [s.id, s]),
+    );
+    for (const c of liveC) {
+      if (workIdsToSend.has(c.syosetuId)) continue;
+      if (knownServerWorkIds?.has(c.syosetuId)) continue;
+      const parent = localWorks.get(c.syosetuId);
+      if (!parent) continue;
+      workIdsToSend.add(parent.id);
+      worksToSend.push(parent);
+    }
+  }
   const result: PushDirtyResult = {
     ok: true,
     uploadRequestSent: false,
@@ -330,6 +397,7 @@ export async function uploadSync(): Promise<PushDirtyResult> {
       if (kind === "syosetu") {
         // The work endpoint already deletes its chapters in one transaction.
         deletedParents.add(record.id);
+        knownServerWorkIds?.add(record.id);
         const children = deletedC.filter((c) => c.syosetuId === record.id);
         result.pushedSyosetu++;
         result.pushedChapters += children.length;
@@ -352,7 +420,7 @@ export async function uploadSync(): Promise<PushDirtyResult> {
     method: "POST",
     body: JSON.stringify({
       ...(settings && accountId ? { settings } : {}),
-      syosetu: liveS.map((s) => ({
+      syosetu: worksToSend.map((s) => ({
         id: s.id,
         title: s.title,
         pages: s.pages,
@@ -393,7 +461,7 @@ export async function uploadSync(): Promise<PushDirtyResult> {
     };
   }
 
-  const sentSyosetu = new Map(liveS.map((s) => [s.id, s]));
+  const sentSyosetu = new Map(worksToSend.map((s) => [s.id, s]));
   const sentChapters = new Map(liveC.map((c) => [c.id, c]));
   if (settings && accountId && res.data.settings) acceptSettings(res.data.settings, accountId, settings);
 
@@ -402,9 +470,11 @@ export async function uploadSync(): Promise<PushDirtyResult> {
     if (!sent || !isCurrentRecord(sent)) continue;
     if (r.winner === "client") {
       markSyosetuClean(r.id);
+      knownServerWorkIds?.add(r.id);
       result.pushedSyosetu++;
     } else if (r.winner === "server" && r.server) {
       setSyosetu(toClientSyosetu(r.server as ServerSyosetu));
+      knownServerWorkIds?.add(r.id);
       result.serverWinsSyosetu++;
     }
   }
@@ -445,7 +515,8 @@ export async function downloadSync(): Promise<PullResult> {
   const version = accountVersion;
   // updatedAt originates on client devices, so it cannot safely serve as a
   // server-side change cursor (clock skew and delayed uploads can hide rows).
-  const res = await fetchJson<SnapshotResponse>("/api/sync/snapshot");
+  // An ETag lets repeated checks skip the unchanged full snapshot instead.
+  const res = await fetchSnapshot();
   if (!res.ok) {
     return { ok: false, pulledSyosetu: 0, pulledChapters: 0, error: res.error };
   }
@@ -457,7 +528,14 @@ export async function downloadSync(): Promise<PullResult> {
       error: "同期中にアカウントが変更されました",
     };
   }
-  if (!Number.isFinite(res.data.serverTime) || res.data.serverTime < 0) {
+  if (res.notModified) {
+    saveLastSyncAt(res.serverTime);
+    setState({ lastSyncAt: res.serverTime, plan: state.plan });
+    recomputePending();
+    return { ok: true, pulledSyosetu: 0, pulledChapters: 0, serverTime: res.serverTime };
+  }
+  const data = res.data;
+  if (!Number.isFinite(data.serverTime) || data.serverTime < 0) {
     return {
       ok: false,
       pulledSyosetu: 0,
@@ -465,6 +543,7 @@ export async function downloadSync(): Promise<PullResult> {
       error: "サーバー時刻を取得できませんでした",
     };
   }
+  knownServerWorkIds = new Set(data.syosetu.map((s) => s.id));
 
   const localSyosetu = new Map(listAllSyosetuIncludingDirty().map((s) => [s.id, s]));
   const localChapters = new Map(listAllChapters().map((c) => [c.id, c]));
@@ -476,7 +555,7 @@ export async function downloadSync(): Promise<PullResult> {
   let pulledSyosetu = 0;
   let pulledChapters = 0;
 
-  for (const server of res.data.syosetu) {
+  for (const server of data.syosetu) {
     const local = localSyosetu.get(server.id);
     // A save or backup import may have happened while the request was in flight.
     // Never replace an unsent local version during the download phase.
@@ -486,7 +565,7 @@ export async function downloadSync(): Promise<PullResult> {
     pulledSyosetu++;
   }
 
-  for (const server of res.data.chapters) {
+  for (const server of data.chapters) {
     const local = localChapters.get(server.id);
     if (!shouldApplyServerRecord(server, local)) continue;
     const syosetuTitle = titleBySyosetuId.get(server.syosetuId) ?? local?.Syosetu_title ?? "";
@@ -496,11 +575,11 @@ export async function downloadSync(): Promise<PullResult> {
     pulledChapters++;
   }
 
-  saveLastSyncAt(res.data.serverTime);
-  if (accountId && res.data.settings) acceptSettings(res.data.settings, accountId);
-  setState({ lastSyncAt: res.data.serverTime, plan: res.data.plan ?? state.plan });
+  saveLastSyncAt(data.serverTime);
+  if (accountId && data.settings) acceptSettings(data.settings, accountId);
+  setState({ lastSyncAt: data.serverTime, plan: data.plan ?? state.plan });
   recomputePending();
-  return { ok: true, pulledSyosetu, pulledChapters, serverTime: res.data.serverTime };
+  return { ok: true, pulledSyosetu, pulledChapters, serverTime: data.serverTime };
 }
 
 type SyncOutcome = { ok: boolean; result?: SyncResult; error?: string };

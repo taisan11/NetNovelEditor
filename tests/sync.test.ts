@@ -74,6 +74,82 @@ test("deletions created during upload are not discarded", async () => {
   }
 });
 
+test("a dirty chapter uploads its clean parent work when the server does not have it", async () => {
+  const { work, chapter } = seedRecords();
+  storage.saveChapter({ ...chapter, honbun: "edited orphan" });
+  expect(storage.listDirtySyosetu()).toEqual([]);
+  let sentBody: { syosetu: { id: string }[]; chapters: { id: string }[] } | null = null;
+  globalThis.fetch = mock(async (_input, init) => {
+    sentBody = JSON.parse(String(init?.body));
+    return Response.json({
+      results: {
+        syosetu: [{ id: work.id, winner: "client" }],
+        chapters: [{ id: chapter.id, winner: "client" }],
+      },
+    });
+  }) as typeof fetch;
+  expect((await uploadSync()).ok).toBe(true);
+  expect(sentBody!.syosetu.map((s) => s.id)).toEqual([work.id]);
+  expect(sentBody!.chapters.map((c) => c.id)).toEqual([chapter.id]);
+  expect(storage.pendingPushCount()).toBe(0);
+});
+
+test("a dirty chapter does not resend a parent already known to be on the server", async () => {
+  const { work, chapter } = seedRecords();
+  setSyncAccount("account");
+  globalThis.fetch = mock(async () =>
+    Response.json({
+      serverTime: 200,
+      syosetu: [{ ...work, createdAt: 1 }],
+      chapters: [{ ...chapter, createdAt: 1 }],
+    }),
+  ) as typeof fetch;
+  expect((await downloadSync()).ok).toBe(true);
+  storage.saveChapter({ ...chapter, honbun: "ordinary edit" });
+  let sentBody: { syosetu: { id: string }[]; chapters: { id: string }[] } | null = null;
+  globalThis.fetch = mock(async (_input, init) => {
+    sentBody = JSON.parse(String(init?.body));
+    return Response.json({
+      results: {
+        syosetu: [],
+        chapters: [{ id: chapter.id, winner: "client" }],
+      },
+    });
+  }) as typeof fetch;
+  expect((await uploadSync()).ok).toBe(true);
+  expect(sentBody!.syosetu).toEqual([]);
+  expect(sentBody!.chapters.map((c) => c.id)).toEqual([chapter.id]);
+});
+
+test("unchanged snapshots use ETag validation without downloading the body again", async () => {
+  const { work, chapter } = seedRecords();
+  setSyncAccount("account");
+  let call = 0;
+  const requests: RequestInit[] = [];
+  globalThis.fetch = mock(async (_input, init) => {
+    requests.push(init ?? {});
+    call++;
+    if (call === 1) {
+      return new Response(JSON.stringify({
+        serverTime: 200,
+        syosetu: [{ ...work, createdAt: 1, updatedAt: 200 }],
+        chapters: [{ ...chapter, createdAt: 1, updatedAt: 200 }],
+      }), { status: 200, headers: { "Content-Type": "application/json", ETag: '"snapshot-1"' } });
+    }
+    expect(new Headers(init?.headers).get("If-None-Match")).toBe('"snapshot-1"');
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: '"snapshot-1"', "X-Server-Time": "300" },
+    });
+  }) as typeof fetch;
+  expect(await downloadSync()).toMatchObject({ ok: true, pulledSyosetu: 1, serverTime: 200 });
+  expect(await downloadSync()).toMatchObject({
+    ok: true, pulledSyosetu: 0, pulledChapters: 0, serverTime: 300,
+  });
+  expect(getSyncState().lastSyncAt).toBe(300);
+  expect(requests).toHaveLength(2);
+});
+
 test("download requests a full snapshot and preserves newer local deletion", async () => {
   const work = storage.setSyosetu({
     id: "pull-work",

@@ -80,6 +80,17 @@ function asChapterPayload(row: ChapterRow): ChapterPayload {
   };
 }
 
+async function snapshotEtag(value: unknown): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(value)),
+  );
+  const hash = Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `"${hash}"`;
+}
+
 const app = new Hono<{ Bindings: Bindings; Variables: SessionContext }>();
 
 app.use("/*", requireAuth);
@@ -114,15 +125,27 @@ app.get("/snapshot", async (c) => {
     getPlanInfo(db, user.id),
   ]);
 
-  return c.json({
+  const snapshot = {
     syosetu: sRows.map(asSyosetuPayload),
     chapters: cRows.map(asChapterPayload),
     settings: settingsRows[0]
       ? { values: settingsRows[0].values, updatedAt: settingsRows[0].updatedAt.getTime() }
       : null,
     plan,
-    serverTime: Date.now(),
-  });
+  };
+  const etag = await snapshotEtag(snapshot);
+  const serverTime = Date.now();
+  c.header("ETag", etag);
+  c.header("X-Server-Time", String(serverTime));
+  const ifNoneMatch = c.req.header("If-None-Match");
+  const normalizeEtag = (tag: string) => tag.trim().replace(/^W\//, "");
+  if (
+    ifNoneMatch &&
+    ifNoneMatch.split(",").some((tag) => tag.trim() === "*" || normalizeEtag(tag) === normalizeEtag(etag))
+  ) {
+    return c.body(null, 304);
+  }
+  return c.json({ ...snapshot, serverTime });
 });
 
 app.delete("/chapter/:id", async (c) => {

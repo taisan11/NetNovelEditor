@@ -25,13 +25,13 @@ cp .dev.vars.example .dev.vars
 本番では次のシークレットを設定します。
 
 ```sh
-bunx wrangler secret put GOOGLE_ID
-bunx wrangler secret put GOOGLE_SECRET
-bunx wrangler secret put JWT_SECRET
-bunx wrangler secret put TURSO_TOKEN
+bunx cf workers secrets update GOOGLE_ID --worker netnoveleditor
+bunx cf workers secrets update GOOGLE_SECRET --worker netnoveleditor
+bunx cf workers secrets update JWT_SECRET --worker netnoveleditor
+bunx cf workers secrets update TURSO_TOKEN --worker netnoveleditor
 ```
 
-`JWT_SECRET` は十分に長いランダム値にしてください（例: `openssl rand -hex 32`）。本番の `GOOGLE_REDIRECT_URI` と `TURSO_URL` は `wrangler.jsonc` で設定します。
+`JWT_SECRET` は十分に長いランダム値にしてください（例: `openssl rand -hex 32`）。本番の `GOOGLE_REDIRECT_URI` と `TURSO_URL` は `cloudflare.config.ts` で設定します。
 
 設定画面の「Googleで登録・ログイン」から認証します。初回は会員を自動作成し、次回以降は同じGoogle IDの会員としてログインします。メールアドレスが変わっても同じ会員です。確認済みメールのみ許可し、GoogleトークンはDBやブラウザに保存しません。セッションは7日間のHttpOnly Cookieです。
 
@@ -56,7 +56,7 @@ bun run db:migrate-google --confirm-reset
 
 表示設定（フォントサイズ・行の高さ・縦書き・テーマ）もログイン中は同期します。保存済みの変更は2秒の待機でまとめて送信し、連続保存中も最大15秒で送信を開始します（通信失敗・非表示・オフライン時を除く）。自動同期同士は最低5秒空け、変更のない画面移動・復帰では直近60秒の同期結果を再利用します。画面表示中の定期確認は90秒を基準に、変更がなければ最大15分まで間隔を延ばします。ログイン確認も5分間再利用し、通信失敗時は30秒から最大15分の間隔で再試行します。手動同期はこれらの待機を省略します。
 
-設定と作品は通常1回のリクエストで送信し、作品が容量上限で拒否された場合のみ設定を別送します。作品削除は配下の話もサーバーで一括削除するため、話ごとの重複通信はしません。設定の競合は新しい更新を優先し、通信中の変更は未送信のまま保持します。既存の端末設定も初回ログイン時に同期対象になります。前回の受信から60秒未満に自動送信が完了した場合は、直後の受信を省略します。初回・定期確認・手動同期などでは、端末の時計のずれで変更を取りこぼさないよう全件スナップショットを受信します。
+設定と作品は通常1回のリクエストで送信し、作品が容量上限で拒否された場合のみ設定を別送します。作品削除は配下の話もサーバーで一括削除するため、話ごとの重複通信はしません。設定の競合は新しい更新を優先し、通信中の変更は未送信のまま保持します。既存の端末設定も初回ログイン時に同期対象になります。前回の受信から60秒未満に自動送信が完了した場合は、直後の受信を省略します。初回・定期確認・手動同期などでは、端末の時計のずれで変更を取りこぼさないよう全件スナップショットを取得しますが、内容が前回と同じ場合はETagによる304応答で本文を省略します。クラウドに未登録の作品に紐づく話だけが未送信の場合は、親の作品も一緒に送信します。
 
 同一の作品（話・プロットを含む）を複数の端末やタブで同時に編集することは利用規約で禁止しています。編集する環境を切り替えるときは、切り替え前に保存と同期を済ませ、切り替え先で同期してから編集してください。
 
@@ -85,7 +85,7 @@ bun run plan:set --user <ユーザーID> --plan free --confirm
 ```sh
 bun test
 bun run build
-bunx wrangler deploy
+bunx cf deploy
 ```
 
 実際のGoogleログインには上記のOAuthクライアント設定が必要です。

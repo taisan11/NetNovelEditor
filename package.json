@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "test": "bun test",
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "cf dev",
+    "build": "tsc -b && cf build",
+    "deploy": "cf deploy",
     "preview": "vite preview",
     "db:mg": "drizzle-kit push",
     "db:migrate-google": "bun scripts/migrate-google-auth.ts",
@@ -16,18 +17,19 @@
   "dependencies": {
     "@hono/oauth-providers": "^0.9.1",
     "@libsql/client": "^0.18.0",
-    "@lucide/solid": "^1.87.0",
-    "@solidjs/web": "^2.0.4",
+    "@lucide/solid": "^1.91.0",
+    "@solidjs/web": "^2.0.5",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.23",
-    "solid-js": "^2.0.4"
+    "hono": "^5.0.3",
+    "solid-js": "^2.0.5"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.72.0",
+    "@cloudflare/vite-plugin": "^2.0.3",
     "@solidjs/vite-plugin": "^3.0.1",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
+    "cf": "^1.1.0",
     "drizzle-kit": "^0.31.11",
     "typescript": "~7.0.2",
-    "vite": "^8.4.1"
+    "vite": "^8.4.3"
   }
 }
