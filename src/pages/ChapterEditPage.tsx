@@ -1,10 +1,9 @@
 import { createSignal, createEffect, Show, onSettled } from "solid-js";
-import { getSyosetu, getChapter, saveChapter, saveSyosetu, deleteChapter } from "../storage";
+import { getSyosetu, getChapter, saveChapter, saveSyosetu } from "../storage";
 import type { Syosetu, Chapter } from "../storage";
 import { navigate } from "../App";
 import { subscribeSync } from "../sync";
 import { getSettings } from "../settings";
-import Trash from "@lucide/solid/icons/trash";
 import RotateCcw from "@lucide/solid/icons/rotate-ccw";
 import RotateCw from "@lucide/solid/icons/rotate-cw";
 import TextCursorInput from "@lucide/solid/icons/text-cursor-input";

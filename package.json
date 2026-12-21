@@ -17,19 +17,19 @@
   "dependencies": {
     "@hono/oauth-providers": "^0.9.1",
     "@libsql/client": "^0.18.0",
-    "@lucide/solid": "^1.91.0",
-    "@solidjs/web": "^2.0.5",
+    "@lucide/solid": "^1.94.0",
+    "@solidjs/web": "^2.0.6",
     "drizzle-orm": "^0.45.4",
-    "hono": "^5.0.3",
-    "solid-js": "^2.0.5"
+    "hono": "^5.0.4",
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.0.3",
+    "@cloudflare/vite-plugin": "^2.2.1",
     "@solidjs/vite-plugin": "^3.0.1",
     "@types/node": "^26.6.12",
-    "cf": "^1.1.0",
+    "cf": "^1.2.0",
     "drizzle-kit": "^0.31.11",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.3"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
   }
 }
