@@ -114,7 +114,6 @@ export default function WorkPage(props: { title: string }) {
                   aria-label={`話「${chapter.title}」を削除`}
                 >
                   <Trash size={14} />
-                  削除
                 </button>
               </li>
             )}

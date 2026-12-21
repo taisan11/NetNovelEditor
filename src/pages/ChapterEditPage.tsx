@@ -187,15 +187,6 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
     restoreCaret(textarea, cursorOffset);
   };
 
-  const handleDeleteChapter = () => {
-    const c = chapter();
-    if (!c) return;
-    if (!confirm(`話「${c.title}」を削除しますか？`)) return;
-    persistHonbun();
-    deleteChapter(c.Syosetu_title, c.page);
-    navigate(`/${encodeURIComponent(props.syosetuTitle)}`);
-  };
-
   const goWork = () => navigate(`/${encodeURIComponent(props.syosetuTitle)}`);
 
   const goSettings = () => navigate("/settings");
@@ -286,15 +277,6 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
           >
             <Settings size={16} />
           </button>
-          <button
-            type="button"
-            class="danger"
-            onClick={handleDeleteChapter}
-            aria-label="この話を削除"
-          >
-            <Trash size={16} />
-            話を削除
-          </button>
         </div>
       </div>
 
@@ -335,7 +317,6 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
               aria-label={`${tab() === "honbun" ? "本文" : "プロット"}を元に戻す`}
             >
               <RotateCcw size={16} />
-              元に戻す
             </button>
             <button
               type="button"
@@ -345,7 +326,6 @@ export default function ChapterEditPage(props: { syosetuTitle: string; page: num
               aria-label={`${tab() === "honbun" ? "本文" : "プロット"}のやり直し`}
             >
               <RotateCw size={16} />
-              やり直し
             </button>
             <Show when={tab() === "honbun"}>
               <button
