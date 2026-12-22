@@ -6,23 +6,23 @@
   --bg: #fafafa;
   --text: #222;
   --border: #ccc;
-  --button-bg: #fff;
+  --input-bg: #fff;
+  --button-bg: var(--input-bg);
   --button-border: #bbb;
   --button-hover: #f0f0f0;
-  --input-bg: #fff;
-  --editor-bg: #fff;
+  --editor-bg: var(--input-bg);
   --link: #1565c0;
   --muted: #888;
   --h2-border: #ddd;
   --tab-bg: #f3f3f3;
-  --tab-active-border: #1565c0;
-  --tab-active-color: #1565c0;
-  --tab-inactive-text: #222;
-  --tab-active-bg: #fff;
+  --tab-active-border: var(--link);
+  --tab-active-color: var(--link);
+  --tab-inactive-text: var(--text);
+  --tab-active-bg: var(--input-bg);
   --list-border: #eee;
   --danger: #c0392b;
   --danger-hover: #fdecea;
-  --error: #c0392b;
+  --error: var(--danger);
   --success: #2e7d32;
   --focus-shadow: rgba(21, 101, 192, 0.15);
   --editor-font-size: 16px;
@@ -34,23 +34,17 @@
   --bg: #1e1e1e;
   --text: #e0e0e0;
   --border: #444;
-  --button-bg: #2a2a2a;
+  --input-bg: #2a2a2a;
   --button-border: #555;
   --button-hover: #3a3a3a;
-  --input-bg: #2a2a2a;
-  --editor-bg: #2a2a2a;
   --link: #64b5f6;
   --muted: #999;
   --h2-border: #444;
   --tab-bg: #2a2a2a;
-  --tab-active-border: #64b5f6;
-  --tab-active-color: #64b5f6;
   --tab-inactive-text: #cccccc;
-  --tab-active-bg: #2a2a2a;
   --list-border: #333;
   --danger: #ef5350;
   --danger-hover: #3a2222;
-  --error: #ef5350;
   --success: #66bb6a;
   --focus-shadow: rgba(100, 181, 246, 0.2);
   --theme-card-border: #555;
@@ -60,23 +54,16 @@
   --bg: #f4ecd8;
   --text: #5b4636;
   --border: #d4c5a0;
-  --button-bg: #faf3e0;
+  --input-bg: #faf3e0;
   --button-border: #c9b88e;
   --button-hover: #ebe0c0;
-  --input-bg: #faf3e0;
-  --editor-bg: #faf3e0;
   --link: #a0522d;
   --muted: #8b7355;
   --h2-border: #d4c5a0;
   --tab-bg: #ebe0c0;
-  --tab-active-border: #a0522d;
-  --tab-active-color: #a0522d;
-  --tab-inactive-text: #5b4636;
-  --tab-active-bg: #faf3e0;
   --list-border: #d4c5a0;
   --danger: #a0522d;
   --danger-hover: #f0e0c0;
-  --error: #a0522d;
   --success: #6b8e23;
   --focus-shadow: rgba(160, 82, 45, 0.15);
   --theme-card-border: #c9b88e;
@@ -314,18 +301,14 @@ input[type="range"] {
   font-weight: 600;
 }
 
-.editor {
+.editor,
+.preview {
   width: 100%;
-  font-size: max(16px, var(--editor-font-size));
   line-height: var(--editor-line-height);
-  padding: 14px;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--editor-bg);
   color: var(--text);
-  resize: vertical;
-  min-height: 360px;
-  font-family: inherit;
   transition:
     font-size 0.1s,
     line-height 0.1s,
@@ -334,7 +317,16 @@ input[type="range"] {
     border-color 0.15s;
 }
 
-.editor.vertical {
+.editor {
+  font-size: max(16px, var(--editor-font-size));
+  padding: 14px;
+  resize: vertical;
+  min-height: 360px;
+  font-family: inherit;
+}
+
+.editor.vertical,
+.preview.vertical {
   writing-mode: vertical-rl;
   text-orientation: mixed;
   height: 600px;
@@ -343,11 +335,6 @@ input[type="range"] {
 }
 
 .preview.vertical {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  height: 600px;
-  min-height: 400px;
-  overflow-y: auto;
   white-space: normal;
 }
 
@@ -409,23 +396,11 @@ button.small {
 }
 
 .preview {
-  width: 100%;
   min-height: 360px;
   padding: 16px 20px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--editor-bg);
-  color: var(--text);
   white-space: pre-wrap;
   word-wrap: break-word;
   font-size: var(--editor-font-size);
-  line-height: var(--editor-line-height);
-  transition:
-    font-size 0.1s,
-    line-height 0.1s,
-    background-color 0.15s,
-    color 0.15s,
-    border-color 0.15s;
 }
 
 .preview:empty::before {
@@ -551,20 +526,6 @@ button.small {
 .cloud-login-form {
   margin: 12px 0 8px;
   max-width: 480px;
-}
-
-.cloud-login-form .setting-row {
-  margin: 0 0 12px;
-}
-
-.cloud-login-form .setting-row label {
-  font-size: 14px;
-}
-
-.cloud-login-form input[type="text"],
-.cloud-login-form input[type="password"] {
-  width: 100%;
-  margin-right: 0;
 }
 
 .cloud-login-actions {
